@@ -105,7 +105,7 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 
 `build.sh` が libwebp の公式バイナリ（macOS arm64）を取得し、`cwebp` と `gif2webp` を `Contents/Resources/webp/` に置きます。版と SHA-256 は `build.sh` の `webp_version` / `webp_sha256` に固定してあります。取得したものは `.cache/` に残し、使うたびに照合します。対応するのは Apple シリコンだけです。
 
-droplet は、同梱の 2 つを起動できることを確かめてから、その場所を PATH の先頭に足します（`bundledToolDir`）。起動できなければ Homebrew などで入れたものを使います。`cwebp` の存在確認も `convert.sh` の変換も同じ PATH を見るので、参照先は必ず揃います。`convert.sh` は同梱版を意識しません（単体で呼ぶと、手元の PATH にあるものを使います）。
+droplet は、同梱の 2 つを起動できることを確かめてから、その場所を PATH の先頭に足します（`bundledToolDir`）。起動できなければ Homebrew などで入れたものを使います。アプリのパスに `:` が入っている場合（Finder で名前に `/` を含むフォルダの下）も、PATH に書けないため同梱版は使えません。`cwebp` の存在確認も `convert.sh` の変換も同じ PATH を見るので、参照先は必ず揃います。`convert.sh` は同梱版を意識しません（単体で呼ぶと、手元の PATH にあるものを使います）。
 
 版を上げる手順:
 
@@ -223,6 +223,11 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **アニメーション WebP → `SKIP` され、フレーム数が変わらないこと**。**ICC プロファイルを付けたもの**（`webpmux -set icc <profile> in.webp -o out.webp`）でも同じであること
 - 同じディレクトリに `x.webp`（同形式）と `x.tiff`（別形式）→ 採番が重複せず、リネームの宛先も重複しないこと
 
+同梱の WebP ツールの選択に関わる部分は次を確認してください（`tests/bundle.sh` は `convert.sh` を直接呼ぶので、droplet の切り替えは通りません）。アプリのコピーを書き換えたら再署名してください。
+
+- `Resources/webp/` を消したコピー、`gif2webp` だけを壊したコピー → どちらも Homebrew のものに切り替わり、PNG と GIF を変換できること
+- `basePath` から Homebrew の場所を外したコピー → 同梱版だけで変換できること。さらに `Resources/webp/` も消すと、案内のアラートが出て元ファイルが残ること
+
 設定に関わる部分は次を確認してください。設定は GUI を開かなくても `defaults` を直接書けば試せます。
 
 - 設定を一度も触っていない状態（`defaults delete` 後）でドロップ → WebP / 品質 85 / ゴミ箱へ移動になること
@@ -247,7 +252,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 ## 注意点
 
-- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは `cwebp`（`brew install webp`）が担当します。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
+- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
 - **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。この 3 形式は、エンコーダの終了コードと一時ファイル経由の `mv` が頼りなので、どちらも外さないでください
 - **`sips` の出力を予約済みの出力ファイルへ直接書かせないでください**。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `mv` しています

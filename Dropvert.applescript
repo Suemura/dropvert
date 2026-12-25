@@ -91,7 +91,7 @@ on open droppedItems
 		try
 			do shell script shellPrefix & "command -v cwebp"
 		on error
-			display alert "cwebp が見つかりません" message "同梱の cwebp はこの Mac では動きません (Apple シリコンと macOS 15 以降が必要です)。Homebrew でインストールすると WebP へ変換できます:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
+			display alert "cwebp が見つかりません" message "同梱の cwebp を使えませんでした (Apple シリコンと macOS 15 以降が必要です)。Homebrew でインストールすると WebP へ変換できます:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
 			return
 		end try
 	end if
