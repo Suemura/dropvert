@@ -15,6 +15,8 @@
 #   UNPROCESSED<TAB><件数>                必ず 1 行。cancel で着手しなかったもの
 #   LIST<TAB><パス>                       成功が 1 件以上のときのみ。成功した「元ファイル」の
 #                                         パスを NUL 区切りで並べたファイル
+#   BYTES<TAB><変換前><TAB><変換後>       成功したファイルの合計サイズ (バイト)。成功が 1 件以上
+#                                         あり、全件のサイズを取れたときのみ。通知の表示用
 #   RENAME<TAB><パス>                     リネーム対象が 1 件以上のときのみ。「出力パス」と
 #                                         「リネーム先」のペアを NUL 区切りで並べたファイル。
 #                                         元ファイルが出力名を占有していた場合 (同じ形式のまま
@@ -124,8 +126,10 @@ skipped=0
 unprocessed=0
 renames=0
 succlist="$tmp/succeeded.list"
+outlist="$tmp/outputs.list"
 renlist="$tmp/rename.list"
 : >"$succlist"
+: >"$outlist"
 : >"$renlist"
 
 i=1
@@ -158,6 +162,7 @@ while [ "$i" -le "$total" ]; do
 	else
 		converted=$((converted + 1))
 		printf '%s\0' "$src" >>"$succlist"
+		printf '%s\0' "$res" >>"$outlist"
 
 		# 元ファイル自身が出力名を占有していた場合 (同じ形式のまま余白だけ削った
 		# ときなど)、採番されて "-1" が付いている。元ファイルをゴミ箱へ移したあとなら
@@ -190,6 +195,15 @@ while [ "$i" -le "$total" ]; do
 	fi
 done
 
+# NUL 区切りのリストに並んだファイルの合計バイト数。1 件でもサイズを取れなければ
+# 何も出さない (欠けた合計から削減率を出すと、もっともらしい嘘になる)。
+# 1 件ごとに stat を起動すると集約が遅くなるので、xargs でまとめて渡す。
+total_bytes() {
+	# <NUL 区切りのファイル> <件数>
+	/usr/bin/xargs -0 /usr/bin/stat -L -f %z -- <"$1" 2>/dev/null |
+		/usr/bin/awk -v want="$2" '{sum += $1; n++} END {if (n == want) printf "%.0f", sum}'
+}
+
 printf 'CONVERTED\t%s\n' "$converted"
 printf 'SKIPPED\t%s\n' "$skipped"
 printf 'UNPROCESSED\t%s\n' "$unprocessed"
@@ -198,4 +212,12 @@ if [ "$renames" -gt 0 ]; then
 fi
 if [ "$converted" -gt 0 ]; then
 	printf 'LIST\t%s\n' "$succlist"
+
+	# 表示のためだけの値なので、呼び出し側が後始末に使う行をすべて出してから計算する。
+	# 元ファイルはまだ動いていない (ゴミ箱へ移すのは呼び出し側) ので、ここで測れる。
+	before=$(total_bytes "$succlist" "$converted")
+	after=$(total_bytes "$outlist" "$converted")
+	if [ -n "$before" ] && [ -n "$after" ]; then
+		printf 'BYTES\t%s\t%s\n' "$before" "$after"
+	fi
 fi
