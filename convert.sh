@@ -4,6 +4,7 @@
 #   出力形式: webp (既定) / avif / jpeg / png
 #   余白トリム: 1 で単色余白を切り落とす / 0 (既定) でそのまま
 #   出力(stdout): 成功=生成したファイルのパス / 対象外=SKIP / 失敗=FAIL:理由
+#   理由は決まった日本語だけで、パスやツールの出力は含めない (ツールの出力は stderr へ)
 # 元ファイルの削除は呼び出し側(droplet)が担当する。
 set -u
 
@@ -43,10 +44,12 @@ if [ ! -f "$src" ]; then
 fi
 
 # 品質の防御。呼び出し側の検証をすり抜けても既定値で動かす。
+# 数値として比べず、通す綴りを並べる。桁あふれした数は [ -gt ] がエラーになって
+# 素通りし、"0100" のような先頭ゼロは後段の "100" との比較をすり抜ける。
+# [0-9] と書かないのは、日本語のロケールで全角の数字にも一致するため。
 case "$q" in
-lossless) ;;
-'' | *[!0-9]*) q=85 ;;
-*) [ "$q" -gt 100 ] && q=85 ;;
+lossless | [0123456789] | [123456789][0123456789] | 100) ;;
+*) q=85 ;;
 esac
 
 # 出力形式ごとの取り決め:
@@ -89,6 +92,9 @@ case "$src" in
 esac
 base="${src##*/}"
 name="${base%.*}"
+# ".png" のように拡張子しか無い名前。空のままだと出力が ".webp" になり、
+# 何を変換したものか分からなくなる。
+[ -n "$name" ] || name="$base"
 ext="${base##*.}"
 case "$ext" in
 *[[:upper:]]*) ext=$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]') ;;
@@ -235,13 +241,17 @@ while [ "$i" -le 999 ]; do
 	i=$((i + 1))
 done
 if [ -z "$out" ]; then
-	echo "FAIL:出力名を確保できない"
+	echo "FAIL:出力名を確保できない（空き容量の不足などが考えられる）"
 	exit 0
 fi
 
 # 外部コマンドの終了コードは必ず rc に受ける。途中まで書いて失敗すると、
 # 0 バイトでない壊れた出力が残るため、サイズだけでは成否を判断できない。
+#
+# err はツールの出力をそのまま受けるもので、利用者には見せない。原因が分かって
+# いるときだけ reason に文言を入れる。空なら末尾の failure_reason が決める。
 err=""
+reason=""
 rc=0
 case "$fmt" in
 webp)
@@ -259,7 +269,7 @@ webp)
 		if command -v gif2webp >/dev/null 2>&1; then
 			err=$(gif2webp -quiet "${qflag[@]}" "$src" -o "$out" 2>&1) || rc=$?
 		else
-			err="gif2webp が無い (brew install webp)"
+			reason="gif2webp が無い (brew install webp)"
 		fi
 		;;
 	*)
@@ -279,8 +289,6 @@ webp)
 			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
 			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
 			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
-		else
-			err="未対応の画像形式"
 		fi
 		;;
 	esac
@@ -297,7 +305,6 @@ avif | jpeg | png)
 		# 失敗する (99 までは成功する)。可逆圧縮も無いので、最高品質は 99 で表す。
 		# sips には formatOptions lossless もあるが、実測では 99 よりずっと小さい
 		# ファイルになり可逆ではないため使わない。
-		# 数値比較 (-eq) は使わない。"050" のような先頭ゼロを 8 進数として解釈するため。
 		if [ "$q" = "lossless" ] || [ "$q" = "100" ]; then
 			q=99
 		fi
@@ -316,12 +323,9 @@ avif | jpeg | png)
 	tmpdir=$(mktemp -d -t dropvert)
 	mid="$tmpdir/out.$outext"
 	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$mid" 2>&1); then
-		# err には sips のエラーメッセージが入っている
 		rc=1
 	elif [ ! -s "$mid" ]; then
-		# sips は成功したことになっているが出力が無い。err には成功時の標準出力
-		# (入力パスと出力パス) が入っているので、そのまま理由にすると紛らわしい。
-		err="未対応の画像形式"
+		# sips は成功したことになっているが出力が無い
 		rc=1
 	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
 	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
@@ -329,17 +333,49 @@ avif | jpeg | png)
 	# is_readable_output を通ってしまうので、必ずここで失敗にする。
 	elif ! mv -f "$mid" "$out"; then
 		rc=1
-		err="出力を書き込めない"
+		reason="出力を書き込めない"
 	fi
 	;;
 esac
 
-if [ "$rc" -ne 0 ] || [ ! -s "$out" ]; then
-	echo "FAIL:$(printf '%s' "${err:-変換失敗}" | head -1)"
-	exit 0
-fi
-if ! is_readable_output "$out"; then
-	echo "FAIL:出力が壊れている"
+# 失敗の理由を決まった文言から選ぶ。ツールの出力は英語でフルパスも混ざるので、
+# そのまま理由にしない。失敗したときだけ呼ぶので、外部コマンドを使ってよい。
+failure_reason() {
+	local info
+	if [ "$fmt" = "webp" ] && [ "$rc" -eq 127 ]; then
+		echo "cwebp が無い (brew install webp)"
+		return
+	fi
+	if [ ! -r "$src" ]; then
+		echo "読み取り権限なし"
+		return
+	fi
+	# sips -g は読めないファイルにも 0 を返すので、表示された寸法で判断する。
+	info=$(sips -g pixelWidth "$src" 2>/dev/null)
+	case "$info" in
+	*$'\n'"  pixelWidth: "[1-9]*) ;;
+	*)
+		echo "画像として読み込めない（壊れているか、対応していない形式）"
+		return
+		;;
+	esac
+	# err にはパスも入っている。名前に同じ文字列を含むファイルと取り違えないよう
+	# 行頭から照合する。2 つ目は gif2webp の書き方で、5 が BAD_DIMENSION を表す。
+	if [ "$fmt" = "webp" ]; then
+		case "$err" in
+		*$'\n'"Error code: "[0-9]*" (BAD_DIMENSION"* | "Error while adding frame #"*"WebPEncodingError: 5."*)
+			echo "WebP にできる大きさ（縦横 16383px まで）を超えている"
+			return
+			;;
+		esac
+	fi
+	# 途中で切れた画像は寸法が読めるので、ここに来る。
+	echo "変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+}
+
+if [ "$rc" -ne 0 ] || [ ! -s "$out" ] || ! is_readable_output "$out"; then
+	[ -n "$err" ] && printf '%s\n' "$err" >&2
+	echo "FAIL:${reason:-$(failure_reason)}"
 	exit 0
 fi
 
