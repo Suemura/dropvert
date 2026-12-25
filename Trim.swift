@@ -1,12 +1,12 @@
 // 画像の周囲にある単色の余白を測り、切り出すべき矩形を返す。
-// --orientation を付けると、代わりに EXIF の向きを返す。
+// --inspect を付けると、代わりに EXIF の向きと、途中で切れていないかを返す。
 //
 // 切り出しもエンコードも行わない。実際に切り出すのは convert.sh が呼ぶ
 // cwebp (-crop) と sips (-c/--cropOffset) で、このバイナリは矩形を返すだけ。
 // 画像は読むだけで、どのファイルも書き換えない。向きも同じで、回すのは sips。
 //
 //   使い方: Trim <入力ファイル>
-//           Trim --orientation <入力ファイル>
+//           Trim --inspect <入力ファイル>
 //
 //   出力(stdout): 必ず 1 行。終了コードは常に 0。
 //     "<x> <y> <w> <h> <W> <H>"  切り出すべき矩形と、元画像のピクセル寸法
@@ -17,9 +17,12 @@
 //   sips は範囲外の --cropOffset をエラーにせず黙ってクランプするので、
 //   矩形が壊れていても「変換成功」になり、別の絵で元ファイルが削除されうる。
 //
-//   --orientation のとき: 1〜8 のどれか 1 つ。向きの情報が無い・読めないときは 1。
+//   --inspect のとき: "<向き> OK" か "<向き> TRUNCATED"。
+//   向きは 1〜8 のどれか 1 つで、情報が無い・読めないときは 1。
 //   矩形は向きを適用する前のピクセル座標なので、切り出してから回すこと。
 //   (sips -g orientation は常に <nil> を返すので使えない)
+//   TRUNCATED は JPEG / PNG / HEIC / AVIF が途中で切れているとき。OK は「切れて
+//   いるとは判定しなかった」の意味で、対象外の形式や読めないファイルも OK になる。
 //
 // 余白の判定は完全一致のみ。1 ピクセルでも色が違えばそこで止める。
 // JPEG のノイズが乗った余白は削り残るが、削りすぎるより削り足りない方に倒す。
@@ -48,14 +51,136 @@ func nothingToTrim() -> Never {
 let args = CommandLine.arguments
 guard args.count >= 2, !args[1].isEmpty else { fail("引数なし") }
 
-if args.count >= 3, args[1] == "--orientation" {
+// 途中で切れているかを、ファイルの構造だけをたどって調べる。画素は展開しない。
+//
+// 展開しても分からないため。ImageIO も sips も、切れた画像の欠けた部分を灰色などで
+// 埋めて成功を返す (切れた PNG は CGImageSourceGetStatusAtIndex も正常時と同じ値)。
+//
+// 判別は拡張子ではなく中身で行う。迷う構造は切れていないとみなし、後段に任せる。
+
+/// 読むだけのバイト列。長さはビッグエンディアン。
+struct Bytes {
+	let base: UnsafePointer<UInt8>
+	let count: Int
+
+	/// 範囲は呼び出し側が確かめておくこと。
+	func integer(at offset: Int, size: Int) -> UInt64 {
+		(0 ..< size).reduce(0) { $0 << 8 | UInt64(base[offset + $1]) }
+	}
+
+	func tag(at offset: Int) -> String {
+		String(decoding: UnsafeBufferPointer(start: base + offset, count: 4), as: UTF8.self)
+	}
+
+	func starts(with magic: [UInt8]) -> Bool {
+		count >= magic.count && magic.indices.allSatisfy { base[$0] == magic[$0] }
+	}
+}
+
+/// チャンクを IEND までたどる。IEND の後ろに余分なデータがあってもよい。
+func pngIsTruncated(_ bytes: Bytes) -> Bool {
+	var position = 8
+	while bytes.count - position >= 12 {
+		let length = bytes.integer(at: position, size: 4)
+		if length > UInt64(bytes.count - position - 12) { return true }
+		if bytes.tag(at: position + 4) == "IEND" { return false }
+		position += 12 + Int(length)
+	}
+	return true
+}
+
+/// マーカーを最初の画像の EOI までたどる。後ろに別の画像や動画が続いてもよい。
+///
+/// 単に EOI (FF D9) を探してはいけない。Exif の中のサムネイルにも EOI があり、
+/// 本体が切れていても見つかる。セグメントは長さの分だけ飛ばす。
+func jpegIsTruncated(_ bytes: Bytes) -> Bool {
+	var position = 2
+	while position < bytes.count {
+		// マーカーは FF で始まる。スキャンの圧縮データもここで読み飛ばす
+		guard let found = memchr(bytes.base + position, 0xFF, bytes.count - position)
+		else { return true }
+		position = bytes.base.distance(to: found.assumingMemoryBound(to: UInt8.self)) + 1
+		// FF が続くのは詰め物
+		while position < bytes.count, bytes.base[position] == 0xFF { position += 1 }
+		guard position < bytes.count else { return true }
+		let marker = bytes.base[position]
+		position += 1
+		switch marker {
+		case 0xD9:
+			return false
+		case 0x00, 0x01, 0xD0 ... 0xD8:
+			// 長さを持たない (00 は圧縮データに現れた FF そのもの)
+			continue
+		default:
+			guard bytes.count - position >= 2 else { return true }
+			let length = Int(bytes.integer(at: position, size: 2))
+			// 切れたのではなく壊れている
+			if length < 2 { return false }
+			if length > bytes.count - position { return true }
+			position += length
+		}
+	}
+	return true
+}
+
+/// 一番外側の箱をたどる (HEIC / AVIF)。
+///
+/// 箱がファイルに収まるかだけでは足りない。画素を持つ mdat の直前で切れると、
+/// 残った箱はすべて収まる。size が 0 (終端まで) の箱は、切れていても分からない。
+func heifIsTruncated(_ bytes: Bytes) -> Bool {
+	var position = 0
+	var hasIndex = false
+	var hasPixels = false
+	while position < bytes.count {
+		let rest = bytes.count - position
+		// 必要な箱が揃ったあとの半端なデータは、切れたとはみなさない
+		guard rest >= 8 else { return !(hasIndex && hasPixels) }
+		var size = bytes.integer(at: position, size: 4)
+		let type = bytes.tag(at: position + 4)
+		var minimum: UInt64 = 8
+		if size == 0 {
+			size = UInt64(rest)
+		} else if size == 1 {
+			minimum = 16
+			size = rest >= 16 ? bytes.integer(at: position + 8, size: 8) : .max
+		}
+		// 切れたのではなく壊れている
+		if size < minimum { return false }
+		if size > UInt64(rest) { return type == "mdat" || !(hasIndex && hasPixels) }
+		if type == "meta" || type == "moov" { hasIndex = true }
+		if type == "mdat" { hasPixels = true }
+		position += Int(size)
+	}
+	return !(hasIndex && hasPixels)
+}
+
+func isTruncated(_ url: URL) -> Bool {
+	guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+	return data.withUnsafeBytes { buffer -> Bool in
+		guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
+		let bytes = Bytes(base: base, count: buffer.count)
+		if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return jpegIsTruncated(bytes) }
+		if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+			return pngIsTruncated(bytes)
+		}
+		let brands: Set = ["heic", "heix", "heim", "heis", "hevc", "hevx",
+		                   "mif1", "msf1", "avif", "avis"]
+		if bytes.count >= 12, bytes.tag(at: 4) == "ftyp", brands.contains(bytes.tag(at: 8)) {
+			return heifIsTruncated(bytes)
+		}
+		return false
+	}
+}
+
+if args.count >= 3, args[1] == "--inspect" {
 	// 画素は展開しない。プロパティだけ読む。
-	let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[2]) as CFURL, nil)
+	let url = URL(fileURLWithPath: args[2])
+	let source = CGImageSourceCreateWithURL(url as CFURL, nil)
 	let properties = source.flatMap {
 		CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
 	}
 	let value = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-	print((1 ... 8).contains(value) ? value : 1)
+	print((1 ... 8).contains(value) ? value : 1, isTruncated(url) ? "TRUNCATED" : "OK")
 	exit(0)
 }
 
