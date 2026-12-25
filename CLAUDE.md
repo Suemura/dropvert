@@ -47,8 +47,10 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   余白トリムが有効なとき、`Trim` に測らせた矩形を後段のエンコーダに渡す（`cwebp -crop <x> <y> <w> <h>` / `sips -c <h> <w> --cropOffset <y> <x>`）。中間ファイルは作らない。トリムできない事情（`Trim` が無い・読めない形式・余白なし・矩形が不正）はすべて「オプションを付けない」に倒し、変換の失敗には昇格させないので、上の 1 行契約は変わらない。GIF は `gif2webp` に crop が無いため対象外
 
   出力形式と同じ形式の入力は、削れる余白があるときだけ変換する（切り出しのための再エンコード）。この判定があるため、`Trim` の呼び出しは `SKIP` の判定より**前**に置いてある。**アニメーション WebP は同形式では常に `SKIP`** する（この経路は `sips` で PNG に中間変換するため 1 フレームに潰れ、アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう）
-- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルは既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
+- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
 - `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
+- `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールのテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数を見る。アプリは起動しない
+- `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールと、それに静的にリンクされたライブラリのライセンス。bundle にも入れる
 - `tests/run.sh` — `convert.sh` 層（1 ファイルの変換）と `run.sh` 層（stdout のサマリ契約・作業ディレクトリの契約・並列度）の自動テスト。素の bash で書き、テストフレームワークは使わない。素材も出力も `mktemp -d` した作業ディレクトリの中だけに作り、**利用者の実ファイルには触れない**。素材は 1 枚の PNG（標準の壁紙、無ければ埋め込みの 8x8 PNG）から `sips` で各形式へ派生させる（アニメーション WebP だけは `webpmux` で作る。`brew install webp` に含まれる）。1 件でも失敗すれば非 0 で終了する。`DROPVERT_TEST_KEEP=1` を付けると作業ディレクトリを残す。ケースは層ごとに 2 つの節に分かれている（`case_run_*` が `run.sh` 層）。余白トリムが要るケースは、矩形を返すだけの `Trim` スタブと `convert.sh` / `run.sh` のコピーを 1 つのディレクトリに揃えて呼ぶ（`make_trim_sandbox`）
 
 ## 設定（`defaults`）
@@ -99,9 +101,22 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
   -O -o /tmp/Prefs Prefs.swift && /tmp/Prefs
 ```
 
+### 同梱している WebP ツール
+
+`build.sh` が libwebp の公式バイナリ（macOS arm64）を取得し、`cwebp` と `gif2webp` を `Contents/Resources/webp/` に置きます。版と SHA-256 は `build.sh` の `webp_version` / `webp_sha256` に固定してあります。取得したものは `.cache/` に残し、使うたびに照合します。対応するのは Apple シリコンだけです。
+
+droplet は、同梱の 2 つを起動できることを確かめてから、その場所を PATH の先頭に足します（`bundledToolDir`）。起動できなければ Homebrew などで入れたものを使います。アプリのパスに `:` が入っている場合（Finder で名前に `/` を含むフォルダの下）も、PATH に書けないため同梱版は使えません。`cwebp` の存在確認も `convert.sh` の変換も同じ PATH を見るので、参照先は必ず揃います。`convert.sh` は同梱版を意識しません（単体で呼ぶと、手元の PATH にあるものを使います）。
+
+版を上げる手順:
+
+1. [配布元](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/index.html)の `libwebp-<版>-mac-arm64.tar.gz` を取得し、`shasum -a 256` の値と版を `build.sh` に書く
+2. `otool -L`（`/usr/lib` 以外に依存していないか）と `otool -l` の `minos`（対応する macOS）を確認し、変わっていれば README の必要環境を直す
+3. `strings -a cwebp` で静的にリンクされたライブラリと版を調べ、`THIRD_PARTY_LICENSES.txt` を更新する。**GPL の JBIG-KIT などが増えていたら同梱しない**
+4. `./build.sh` のあと `./tests/bundle.sh <Dropvert.app>` を実行する
+
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（49 ケース、10 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（49 ケース、10 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -208,6 +223,11 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **アニメーション WebP → `SKIP` され、フレーム数が変わらないこと**。**ICC プロファイルを付けたもの**（`webpmux -set icc <profile> in.webp -o out.webp`）でも同じであること
 - 同じディレクトリに `x.webp`（同形式）と `x.tiff`（別形式）→ 採番が重複せず、リネームの宛先も重複しないこと
 
+同梱の WebP ツールの選択に関わる部分は次を確認してください（`tests/bundle.sh` は `convert.sh` を直接呼ぶので、droplet の切り替えは通りません）。アプリのコピーを書き換えたら再署名してください。
+
+- `Resources/webp/` を消したコピー、`gif2webp` だけを壊したコピー → どちらも Homebrew のものに切り替わり、PNG と GIF を変換できること
+- `basePath` から Homebrew の場所を外したコピー → 同梱版だけで変換できること。さらに `Resources/webp/` も消すと、案内のアラートが出て元ファイルが残ること
+
 設定に関わる部分は次を確認してください。設定は GUI を開かなくても `defaults` を直接書けば試せます。
 
 - 設定を一度も触っていない状態（`defaults delete` 後）でドロップ → WebP / 品質 85 / ゴミ箱へ移動になること
@@ -232,7 +252,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 ## 注意点
 
-- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは `cwebp`（`brew install webp`）が担当します。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
+- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
 - **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。この 3 形式は、エンコーダの終了コードと一時ファイル経由の `mv` が頼りなので、どちらも外さないでください
 - **`sips` の出力を予約済みの出力ファイルへ直接書かせないでください**。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `mv` しています
@@ -243,6 +263,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **HEIC などが通る `sips` の中間変換経路では、切り出しを `cwebp` ではなく前段の `sips` に付けてください**。矩形は元ファイルを測って得たものなので、それを読むツールに渡すのが確実です
 - **`CGContext` は `CGImageAlphaInfo.last`（non-premultiplied）を受け付けません**。エラーを出さずに `nil` を返すだけなので気づきにくいです。`premultipliedLast` を使ってください
 - **ゴミ箱への移動に Finder を使ってはいけません**。`tell application "Finder" to delete` は AppleEvents（自動化）の権限を要求します。ad-hoc 署名のアプリは再ビルドごとに同一性が変わるため権限が定着せず、上記の署名問題とも重なって「ダイアログも出ないのに失敗する」状態になりました。`NSFileManager` の `trashItemAtURL`（`trash.js`）は権限を一切必要とせず、ゴミ箱の「元に戻す」も機能します
+- **Homebrew の `cwebp` を同梱しないでください**。libpng などの dylib に `/opt/homebrew` の絶対パスで依存しているうえ、`minos` がビルドした macOS と同じ版になるため、他の Mac では起動しません
 - **droplet の PATH は最小構成です**。Homebrew のパスは通っていないため、`do shell script` の前に PATH を明示的に設定しています（`shellPrefix`）。新しい外部コマンドを使う場合は注意してください
 - **並列実行の前提を壊さないでください**。`run.sh` は入力に連番を振り、`inputs/NNN` と `results/NNN` の 1:1 対応で結果を受け取ります。複数プロセスの stdout を 1 つのパイプに集約すると行が混ざり、入力と結果の対応が崩れて**失敗したファイルを削除する**事故になります。集約は逐次で行ってください
 - **`run.sh` の集約ループと `convert.sh` で、文字列の加工に外部コマンドを使わないでください**。1 件ごとに `cat` / `head` / `basename` / `tr` を起動すると、小さい画像では集約だけで全体の半分の時間を占めます（200 件で約 1 秒）。`printf -v`・`read`・パラメータ展開で済ませています

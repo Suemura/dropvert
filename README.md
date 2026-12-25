@@ -19,18 +19,19 @@ macOS 用の、極めてシンプルな画像コンバータ。
 
 ## 必要環境
 
-- macOS のみ（AVIF / JPEG / PNG への変換は標準の `sips` だけで動きます）
-- WebP へ変換する場合のみ [WebP ツール](https://developers.google.com/speed/webp/download)（macOS の `sips` は WebP の書き出しに対応していないため）
+- Apple シリコンの Mac と macOS 15 以降
+
+WebP への変換に使うツール（[libwebp](https://developers.google.com/speed/webp/download) の `cwebp` / `gif2webp`）はアプリに同梱しているので、別途インストールする必要はありません。AVIF / JPEG / PNG への変換は macOS 標準の `sips` だけで動きます。
+
+同梱のツールが動かない Mac では、Homebrew で入れたものを使います。どちらも無い場合、WebP への変換は行わずに次の案内を表示します（他の形式への変換は使えます）。
 
 ```sh
 brew install webp
 ```
 
-出力形式が WebP のときに `cwebp` が見つからない場合、Dropvert は変換を行わずにインストール方法を表示します（他の形式に変更すればインストールなしで使えます）。
-
 ## インストール
 
-ビルドには `swiftc`（Xcode か Command Line Tools）が必要です。設定ウィンドウをコンパイルするためだけに使うので、実行時の依存は増えません。
+ビルドには `swiftc`（Xcode か Command Line Tools）が必要です。設定ウィンドウなどの小さなバイナリをコンパイルするためだけに使うので、実行時の依存は増えません。初回のビルドでは WebP ツール（約 5 MB）を Google の配布元からダウンロードし、SHA-256 を照合してから同梱します。2 回目からは `.cache/` に保存したものを使います。
 
 ```sh
 xcode-select --install   # 未インストールの場合
@@ -209,7 +210,13 @@ brew install shellcheck shfmt
 ./tests/run.sh
 ```
 
-実行には `webp`（`cwebp` / `gif2webp` / `webpmux`）が必要です。Dropvert を使うためにインストール済みのはずですが、入っていなければ `brew install webp` を実行してください。
+実行には `webp`（`cwebp` / `gif2webp` / `webpmux`）が必要です。アプリに同梱しているものとは別に、`brew install webp` でインストールしてください。
+
+ビルドしたアプリに同梱されたツールは、次のコマンドで確認できます（Homebrew の入っていない Mac を再現して変換します）。
+
+```sh
+./tests/bundle.sh ~/Applications/Dropvert.app
+```
 
 push と Pull Request では GitHub Actions（`macos-latest`）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
 
@@ -220,3 +227,5 @@ push と Pull Request では GitHub Actions（`macos-latest`）が同じチェ�
 ## ライセンス
 
 MIT
+
+同梱している WebP ツールと、それに含まれるライブラリのライセンスは [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) にあります。

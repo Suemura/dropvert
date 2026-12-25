@@ -66,7 +66,8 @@ on run
 end run
 
 on open droppedItems
-	set shellPrefix to "export PATH=/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; "
+	set basePath to "/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	set shellPrefix to "export PATH=" & basePath & "; "
 	set runnerPath to POSIX path of (path to resource "run.sh")
 
 	set s to my loadSettings()
@@ -83,10 +84,14 @@ on open droppedItems
 	-- cwebp の存在確認。WebP だけは sips が書き出せず外部コマンドに頼るため、
 	-- 出力形式が WebP のときだけ確認する。
 	if theFormat is "webp" then
+		-- 同梱の WebP ツールが使えるなら PATH の先頭に足す。存在確認も convert.sh の
+		-- 変換も同じ PATH を見るので、確認したものと違うものが使われることはない。
+		set toolDir to my bundledToolDir()
+		if toolDir is not "" then set shellPrefix to "export PATH=" & quoted form of (toolDir & ":" & basePath) & "; "
 		try
 			do shell script shellPrefix & "command -v cwebp"
 		on error
-			display alert "cwebp が見つかりません" message "WebP の書き出しには cwebp が必要です。Homebrew でインストールしてください:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
+			display alert "cwebp が見つかりません" message "同梱の cwebp を使えませんでした (Apple シリコンと macOS 15 以降が必要です)。Homebrew でインストールすると WebP へ変換できます:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
 			return
 		end try
 	end if
@@ -383,6 +388,21 @@ on progressText(doneCount, totalCount)
 	if totalCount > 0 then set pct to (doneCount * 100) div totalCount
 	return (doneCount as text) & " / " & (totalCount as text) & " (" & (pct as text) & "%)"
 end progressText
+
+-- 同梱の WebP ツールの場所。使えなければ "" を返し、Homebrew などで入れたものに任せる。
+-- 置いてあるかではなく、実際に起動できるかを見る (Intel や古い macOS では動かない)。
+-- 絶対パスで呼んで確かめてはいけない。: を含む場所にアプリを置くと、起動はできるのに
+-- PATH からは見つからない。PATH を同梱先だけに絞るのは、Homebrew のものが見つかって
+-- 「使える」と誤認しないため。
+on bundledToolDir()
+	try
+		set toolDir to (POSIX path of (path to me)) & "Contents/Resources/webp"
+		do shell script "PATH=" & quoted form of toolDir & "; cwebp -version && gif2webp -version"
+		return toolDir
+	on error
+		return ""
+	end try
+end bundledToolDir
 
 -- 変換前後の合計サイズ「48.2 MB → 8.4 MB（82.6%削減）」。引数はバイト数の文字列。
 -- 表示のためだけの値なので、おかしければ空を返して件数だけの通知にする。
