@@ -168,7 +168,7 @@ on open droppedItems
 		-- 進行度の見張り。1 回の呼び出しで「完了件数」と「まだ動いているか」を取る。
 		-- 終了判定は exit ファイルとプロセスの生存確認の二重。run.sh が異常終了しても
 		-- 抜けられる。普段は exit ファイルだけを見て、外部コマンド (ps) が要る生存確認は
-		-- 間引く。シェルの組み込みだけで済む分、短い間隔で回しても CPU を使わない。
+		-- 間引く。シェルの組み込みだけで済ませ、1 回あたりの負荷を抑えている。
 		set countPart to my countCmd(workDir & "/results")
 		set quickCmd to countPart & "if [ -e " & quoted form of (workDir & "/exit") & " ]; then echo DONE; else echo RUN; fi"
 		set fullCmd to countPart & my aliveCmd(workDir, runnerPID)
