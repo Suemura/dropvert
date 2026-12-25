@@ -434,7 +434,7 @@ case_quality_invalid() {
 	setup base.png
 	"$conv" "$case_dir/base.png" 85 >/dev/null
 	want=$(md5 -q "$case_dir/base.webp")
-	for q in abc 101 150 "" -1 +5 85.5 " 85" LOSSLESS 007 0100 99999999999999999999; do
+	for q in abc 101 150 "" -1 +5 85.5 " 85" LOSSLESS 007 0100 ８５ 99999999999999999999; do
 		mkdir -p "$case_dir/q"
 		cp "$assets/base.png" "$case_dir/q/base.png"
 		out=$("$conv" "$case_dir/q/base.png" "$q" 2>"$case_dir/err.txt")
@@ -544,6 +544,9 @@ case_reason_unreadable() {
 		[ -s "$case_dir/err.txt" ] || bad "${input}→$fmt: stderr が空"
 		rm -f "$case_dir/in/$input"
 	done
+	cp "$assets/base.png" "$case_dir/in/secret.png"
+	chmod 000 "$case_dir/in/secret.png"
+	assert_eq "FAIL:読み取り権限なし" "$("$conv" "$case_dir/in/secret.png" 85 2>/dev/null)" "読み取り権限なし"
 	: >"$case_dir/in/empty.png"
 	assert_eq "$reason_unreadable" "$("$conv" "$case_dir/in/empty.png" 85 2>/dev/null)" "0 バイト"
 }
@@ -556,10 +559,11 @@ case_reason_too_large() {
 	sips -s format tiff "$case_dir/tall.png" --out "$case_dir/tall.tiff" >/dev/null 2>&1
 	assert_eq "17000" "$(sips -g pixelHeight "$case_dir/tall.tiff" 2>/dev/null |
 		awk '/pixelHeight/ {print $2}')" "(前提) 素材の高さ"
-	for ext in png tiff; do
+	sips -s format gif "$case_dir/tall.png" --out "$case_dir/tall.gif" >/dev/null 2>&1
+	for ext in png tiff gif; do
 		assert_eq "$reason" "$("$conv" "$case_dir/tall.$ext" 85 2>/dev/null)" "$ext"
 	done
-	assert_dir_exactly "$case_dir" tall.png tall.tiff
+	assert_dir_exactly "$case_dir" tall.png tall.tiff tall.gif
 }
 
 # 入力は読めるのに変換できなかった場合

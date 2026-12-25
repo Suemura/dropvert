@@ -46,8 +46,9 @@ fi
 # 品質の防御。呼び出し側の検証をすり抜けても既定値で動かす。
 # 数値として比べず、通す綴りを並べる。桁あふれした数は [ -gt ] がエラーになって
 # 素通りし、"0100" のような先頭ゼロは後段の "100" との比較をすり抜ける。
+# [0-9] と書かないのは、日本語のロケールで全角の数字にも一致するため。
 case "$q" in
-lossless | [0-9] | [1-9][0-9] | 100) ;;
+lossless | [0123456789] | [123456789][0123456789] | 100) ;;
 *) q=85 ;;
 esac
 
@@ -345,6 +346,10 @@ failure_reason() {
 		echo "cwebp が無い (brew install webp)"
 		return
 	fi
+	if [ ! -r "$src" ]; then
+		echo "読み取り権限なし"
+		return
+	fi
 	# sips -g は読めないファイルにも 0 を返すので、表示された寸法で判断する。
 	info=$(sips -g pixelWidth "$src" 2>/dev/null)
 	case "$info" in
@@ -355,10 +360,10 @@ failure_reason() {
 		;;
 	esac
 	# err にはパスも入っている。名前に同じ文字列を含むファイルと取り違えないよう
-	# 行頭から照合する。
+	# 行頭から照合する。2 つ目は gif2webp の書き方で、5 が BAD_DIMENSION を表す。
 	if [ "$fmt" = "webp" ]; then
 		case "$err" in
-		*$'\n'"Error code: "[0-9]*" (BAD_DIMENSION"*)
+		*$'\n'"Error code: "[0-9]*" (BAD_DIMENSION"* | "Error while adding frame #"*"WebPEncodingError: 5."*)
 			echo "WebP にできる大きさ（縦横 16383px まで）を超えている"
 			return
 			;;
