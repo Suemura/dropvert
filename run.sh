@@ -86,7 +86,8 @@ total=0
 while IFS= read -r line || [ -n "$line" ]; do
 	[ -z "$line" ] && continue
 	total=$((total + 1))
-	printf '%s' "$line" >"$tmp/inputs/$(printf '%04d' "$total")"
+	printf -v idx '%04d' "$total"
+	printf '%s' "$line" >"$tmp/inputs/$idx"
 done <"$listfile"
 
 if [ "$total" -eq 0 ]; then
@@ -104,17 +105,20 @@ fi
 # 意図的（親シェルで展開させない）。SC2016 はその指摘なので無効化する。
 # shellcheck disable=SC2016
 seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
-	idx=$(printf "%04d" "$1")
+	printf -v idx "%04d" "$1"
 	if [ -e "$2/cancel" ]; then
 		printf "CANCELLED" >"$2/parts/$idx"
 	else
-		src=$(cat "$2/inputs/$idx")
+		src=""
+		IFS= read -r src <"$2/inputs/$idx"
 		"$3" "$src" "$4" "$5" "$6" >"$2/parts/$idx" 2>/dev/null
 	fi
-	mv -f "$2/parts/$idx" "$2/results/$idx"
+	exec mv -f "$2/parts/$idx" "$2/results/$idx"
 ' _ {} "$tmp" "$converter" "$q" "$fmt" "$trim"
 
-# 集約は逐次で行う（競合の余地をなくす）
+# 集約は逐次で行う（競合の余地をなくす）。
+# 1 件ごとに外部コマンドを起動すると、小さい画像では変換そのものより集約の方が
+# 長くかかる。ここは bash の組み込みだけで済ませること。
 converted=0
 skipped=0
 unprocessed=0
@@ -126,14 +130,21 @@ renlist="$tmp/rename.list"
 
 i=1
 while [ "$i" -le "$total" ]; do
-	idx=$(printf '%04d' "$i")
+	printf -v idx '%04d' "$i"
 	i=$((i + 1))
-	src=$(cat "$tmp/inputs/$idx")
+	# 必ず空に戻してから読む。読めなかったときに 1 つ前のファイルの値が残ると、
+	# 別の入力の結果と取り違えて、失敗したファイルを削除する事故になる。
+	# (read は末尾に改行が無いと 1 を返すが、値は入っているので終了コードは見ない)
+	src=""
 	res=""
-	[ -f "$tmp/results/$idx" ] && res=$(head -1 "$tmp/results/$idx")
+	IFS= read -r src 2>/dev/null <"$tmp/inputs/$idx"
+	[ -f "$tmp/results/$idx" ] && IFS= read -r res <"$tmp/results/$idx"
 
 	reason=""
-	if [ -z "$res" ]; then
+	if [ -z "$src" ]; then
+		# どのファイルの結果か分からないものを成功に数えない
+		reason="入力パスを読めない"
+	elif [ -z "$res" ]; then
 		reason="変換プロセスが異常終了"
 	elif [ "$res" = "SKIP" ]; then
 		skipped=$((skipped + 1))
@@ -155,19 +166,27 @@ while [ "$i" -le "$total" ]; do
 		# 宛先は「元ファイルと同じ場所・同じ名前・出力の拡張子」に限る。無関係な
 		# 既存ファイルを踏まないよう、それが元ファイル自身を指すときだけ渡す。
 		# 拡張子の綴りだけが違う場合 (a.JPG → a.jpg) も同じ扱いにしたいので、
-		# 比較は小文字に揃えて行う。
-		outext="$(basename "$res")"
-		outext="${outext##*.}"
+		# 大文字小文字を無視して比べる。target は src の拡張子を差し替えただけで、
+		# それより前は必ず同じなので、比べるのは拡張子だけでよい。ドットの無い
+		# パスは ${src##*.} が全体を返すので、先に除く。
+		outext="${res##*.}"
 		target="${src%.*}.$outext"
-		if [ "$target" != "$res" ] &&
-			[ "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" ]; then
+		sameext=0
+		shopt -s nocasematch
+		[[ "$src" == *.* && "${src##*.}" == "$outext" ]] && sameext=1
+		shopt -u nocasematch
+		if [ "$target" != "$res" ] && [ "$sameext" = "1" ]; then
 			printf '%s\0%s\0' "$res" "$target" >>"$renlist"
 			renames=$((renames + 1))
 		fi
 	fi
 
 	if [ -n "$reason" ]; then
-		printf 'FAIL\t%s\t%s\n' "$(basename "$src")" "$(printf '%s' "$reason" | tr '\t' ' ')"
+		# フォルダは末尾に / が付いて渡ってくる。落としてから名前を取らないと空になる。
+		base="$src"
+		while [ "${base%/}" != "$base" ]; do base="${base%/}"; done
+		base="${base##*/}"
+		printf 'FAIL\t%s\t%s\n' "${base:--}" "${reason//$'\t'/ }"
 	fi
 done
 

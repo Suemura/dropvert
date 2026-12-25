@@ -9,16 +9,25 @@ set -u
 
 src="${1:-}"
 q="${2:-85}"
-fmt=$(printf '%s' "${3:-webp}" | tr '[:upper:]' '[:lower:]')
+fmt="${3:-webp}"
 trim="${4:-0}"
 case "$trim" in
 1) ;;
 *) trim=0 ;;
 esac
 
+# このスクリプトはファイルの数だけ起動されるので、小さい画像では外部コマンドの
+# 起動がそのまま待ち時間になる。文字列の加工はシェルの展開で済ませ、tr は
+# 大文字が含まれるときだけ呼ぶ (bash 3.2 には小文字化の展開 ${v,,} が無い)。
+case "$fmt" in
+*[[:upper:]]*) fmt=$(printf '%s' "$fmt" | tr '[:upper:]' '[:lower:]') ;;
+esac
+
 # 余白を測る Trim は同じディレクトリに置かれている (bundle では Resources/)。
-here=$(cd "$(dirname "$0")" && pwd)
-trimbin="$here/Trim"
+case "$0" in
+*/*) trimbin="${0%/*}/Trim" ;;
+*) trimbin="./Trim" ;;
+esac
 
 if [ -z "$src" ]; then
 	echo "FAIL:引数なし"
@@ -68,10 +77,22 @@ png)
 	;;
 esac
 
-dir=$(dirname "$src")
-base=$(basename "$src")
+# dirname / basename の代わり。ここに来るのは実在する通常ファイルだけなので、
+# 末尾が / のパスは考えなくてよい。
+case "$src" in
+*/*)
+	dir="${src%/*}"
+	while [ "${dir%/}" != "$dir" ]; do dir="${dir%/}"; done
+	[ -n "$dir" ] || dir="/"
+	;;
+*) dir="." ;;
+esac
+base="${src##*/}"
 name="${base%.*}"
-ext=$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')
+ext="${base##*.}"
+case "$ext" in
+*[[:upper:]]*) ext=$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]') ;;
+esac
 
 # 出力形式と同じ形式の入力。変換しても意味がないので原則スキップするが、
 # 余白トリムが有効で削れる余白があるときだけ、切り出しのために再エンコードする。

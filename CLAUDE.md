@@ -100,7 +100,7 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（35 ケース、10 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（40 ケース、10 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -243,6 +243,9 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **ゴミ箱への移動に Finder を使ってはいけません**。`tell application "Finder" to delete` は AppleEvents（自動化）の権限を要求します。ad-hoc 署名のアプリは再ビルドごとに同一性が変わるため権限が定着せず、上記の署名問題とも重なって「ダイアログも出ないのに失敗する」状態になりました。`NSFileManager` の `trashItemAtURL`（`trash.js`）は権限を一切必要とせず、ゴミ箱の「元に戻す」も機能します
 - **droplet の PATH は最小構成です**。Homebrew のパスは通っていないため、`do shell script` の前に PATH を明示的に設定しています（`shellPrefix`）。新しい外部コマンドを使う場合は注意してください
 - **並列実行の前提を壊さないでください**。`run.sh` は入力に連番を振り、`inputs/NNN` と `results/NNN` の 1:1 対応で結果を受け取ります。複数プロセスの stdout を 1 つのパイプに集約すると行が混ざり、入力と結果の対応が崩れて**失敗したファイルを削除する**事故になります。集約は逐次で行ってください
+- **`run.sh` の集約ループと `convert.sh` で、文字列の加工に外部コマンドを使わないでください**。1 件ごとに `cat` / `head` / `basename` / `tr` を起動すると、小さい画像では集約だけで全体の半分の時間を占めます（200 件で約 1 秒）。`printf -v`・`read`・パラメータ展開で済ませています
+- **`read` で値を受け取る変数は、毎回空にしてから読んでください**。ファイルを開けないと `read` は実行されず、**1 つ前のファイルの値が残ります**。集約ループでこれが起きると、失敗したファイルが前の成功結果を引き継いで `LIST` に載り、ゴミ箱へ行きます。また末尾に改行が無いファイルでは値を読めても終了コードが 1 になるので、成否は終了コードではなく変数の中身で判断します
+- **`basename` を `${path##*/}` に置き換えるときは末尾の `/` を先に落としてください**。フォルダは AppleScript から末尾 `/` 付きで渡ってくるため、そのままだと名前が空になります
 - **出力名の採番は `noclobber` による予約です**。`while [ -e "$out" ]` に戻すと、並列実行時に複数プロセスが同じ名前を掴みます。予約に使った 0 バイトファイルは `convert.sh` の EXIT trap が回収するため、trap の設定は必ず予約より前に置いてください
 - **ファイル名に改行を含むファイルは変換しません**。入力リストは改行区切りなので行がずれ、別のファイルを削除しうるためです。AppleScript 側で検出して失敗として扱っています
 - `do shell script` に渡す引数は必ず `quoted form of` を通してください。スペースを含むファイル名が壊れます
