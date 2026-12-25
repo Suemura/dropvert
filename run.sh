@@ -156,6 +156,8 @@ while [ "$i" -le "$total" ]; do
 		unprocessed=$((unprocessed + 1))
 	elif [ "${res#FAIL:}" != "$res" ]; then
 		reason="${res#FAIL:}"
+		# 理由が空でも失敗として数える (下の出力は reason の有無で決まる)
+		[ -n "$reason" ] || reason="変換失敗"
 	elif [ ! -s "$res" ]; then
 		# convert.sh は検証済みのパスしか返さないが、削除の直前なので念のため再確認する
 		reason="出力ファイルを確認できない"

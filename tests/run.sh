@@ -426,16 +426,30 @@ case_quality_extremes() {
 	done
 }
 
-# 呼び出し側の検証をすり抜けた不正な品質でも、既定値で変換できること
+# 呼び出し側の検証をすり抜けた不正な品質でも、既定値 (85) で変換できること。
+# 中身まで既定値の出力と比べる。桁あふれした数や先頭ゼロの数が素通りしても、
+# 形式によっては変換自体は成功してしまうため。
 case_quality_invalid() {
-	local q out
-	for q in abc 150 ""; do
+	local q out want
+	setup base.png
+	"$conv" "$case_dir/base.png" 85 >/dev/null
+	want=$(md5 -q "$case_dir/base.webp")
+	for q in abc 101 150 "" -1 +5 85.5 " 85" LOSSLESS 007 0100 99999999999999999999; do
 		mkdir -p "$case_dir/q"
 		cp "$assets/base.png" "$case_dir/q/base.png"
-		out=$("$conv" "$case_dir/q/base.png" "$q")
+		out=$("$conv" "$case_dir/q/base.png" "$q" 2>"$case_dir/err.txt")
 		assert_eq "$case_dir/q/base.webp" "$out" "品質 [$q] の出力パス"
-		assert_image "$case_dir/q/base.webp" webp
+		assert_eq "$want" "$(md5 -q "$case_dir/q/base.webp")" "品質 [$q] は 85 と同じ出力"
+		assert_eq "" "$(cat "$case_dir/err.txt")" "品質 [$q] の stderr"
 		rm -rf "$case_dir/q"
+	done
+	# AVIF は 100 を 99 に丸めている。先頭ゼロがその丸めをすり抜けないこと。
+	assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
+	# 正しい値まで 85 に落としていないこと
+	for q in 0 9 10 99 100 lossless; do
+		rm -f "$case_dir/base.webp"
+		"$conv" "$case_dir/base.png" "$q" >/dev/null
+		[ "$(md5 -q "$case_dir/base.webp")" != "$want" ] || bad "品質 [$q] が 85 として扱われた"
 	done
 }
 
@@ -507,8 +521,80 @@ case_folder_is_rejected() {
 case_broken_file_leaves_nothing() {
 	mkdir -p "$case_dir"
 	echo bad >"$case_dir/broken.png"
-	assert_prefix "FAIL:" "$("$conv" "$case_dir/broken.png" 85)" "壊れた PNG"
+	assert_prefix "FAIL:" "$("$conv" "$case_dir/broken.png" 85 2>/dev/null)" "壊れた PNG"
 	assert_dir_exactly "$case_dir" broken.png
+}
+
+# 失敗の理由は決まった日本語だけで、ツールの出力 (英語・フルパス) を混ぜないこと。
+# 利用者にはこの文言がそのままダイアログに出る。
+reason_unreadable="FAIL:画像として読み込めない（壊れているか、対応していない形式）"
+reason_other="FAIL:変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+
+case_reason_unreadable() {
+	local row input fmt
+	mkdir -p "$case_dir/in"
+	for row in "a.png webp" "a.jpg webp" "a.gif webp" "a.heic webp" \
+		"a.png avif" "a.png jpeg" "a.jpg png"; do
+		input=${row% *} fmt=${row#* }
+		echo bad >"$case_dir/in/$input"
+		assert_eq "$reason_unreadable" \
+			"$("$conv" "$case_dir/in/$input" 85 "$fmt" 2>"$case_dir/err.txt")" "${input}→$fmt"
+		assert_dir_exactly "$case_dir/in" "$input"
+		# 原因を調べられるよう、ツールの出力は stderr に残す
+		[ -s "$case_dir/err.txt" ] || bad "${input}→$fmt: stderr が空"
+		rm -f "$case_dir/in/$input"
+	done
+	: >"$case_dir/in/empty.png"
+	assert_eq "$reason_unreadable" "$("$conv" "$case_dir/in/empty.png" 85 2>/dev/null)" "0 バイト"
+}
+
+# WebP は縦横 16383px まで。画像は壊れていないので、そうと分かる理由を返す。
+case_reason_too_large() {
+	local reason="FAIL:WebP にできる大きさ（縦横 16383px まで）を超えている" ext
+	mkdir -p "$case_dir"
+	sips -z 17000 8 "$assets/base.png" --out "$case_dir/tall.png" >/dev/null 2>&1
+	sips -s format tiff "$case_dir/tall.png" --out "$case_dir/tall.tiff" >/dev/null 2>&1
+	assert_eq "17000" "$(sips -g pixelHeight "$case_dir/tall.tiff" 2>/dev/null |
+		awk '/pixelHeight/ {print $2}')" "(前提) 素材の高さ"
+	for ext in png tiff; do
+		assert_eq "$reason" "$("$conv" "$case_dir/tall.$ext" 85 2>/dev/null)" "$ext"
+	done
+	assert_dir_exactly "$case_dir" tall.png tall.tiff
+}
+
+# 入力は読めるのに変換できなかった場合
+case_reason_encoder_failure() {
+	local kind
+	setup base.png
+	cp "$assets/base.png" "$case_dir/BAD_DIMENSION.png"
+	for kind in nonzero garbage; do
+		make_encoder_stub "$case_dir/$kind" cwebp "$kind"
+		assert_eq "$reason_other" \
+			"$(PATH="$case_dir/$kind:$PATH" "$conv" "$case_dir/base.png" 85 2>/dev/null)" "$kind"
+	done
+	# エラーに含まれるパスを、大きさの超過と取り違えないこと
+	mkdir -p "$case_dir/echo"
+	# shellcheck disable=SC2016
+	printf '#!/bin/bash\necho "Error: $*" >&2\nexit 1\n' >"$case_dir/echo/cwebp"
+	chmod +x "$case_dir/echo/cwebp"
+	assert_eq "$reason_other" \
+		"$(PATH="$case_dir/echo:$PATH" "$conv" "$case_dir/BAD_DIMENSION.png" 85 2>/dev/null)" \
+		"名前に BAD_DIMENSION を含む"
+	# 変換ツールが無いだけなのに、画像のせいにしないこと
+	assert_eq "FAIL:cwebp が無い (brew install webp)" \
+		"$(PATH=/usr/bin:/bin:/usr/sbin:/sbin "$conv" "$case_dir/base.png" 85 2>/dev/null)" "cwebp が無い"
+	assert_dir_exactly "$case_dir" base.png BAD_DIMENSION.png nonzero garbage echo
+}
+
+# 拡張子しか無い名前 (.png) でも、元の名前が残ること
+case_dotfile_name() {
+	mkdir -p "$case_dir"
+	cp "$assets/base.png" "$case_dir/.png"
+	cp "$assets/base.png" "$case_dir/.photo.png"
+	assert_eq "$case_dir/.png.webp" "$("$conv" "$case_dir/.png" 85)" ".png"
+	assert_eq "$case_dir/.png-1.webp" "$("$conv" "$case_dir/.png" 85)" ".png の 2 回目"
+	assert_eq "$case_dir/.photo.webp" "$("$conv" "$case_dir/.photo.png" 85)" ".photo.png"
+	assert_dir_exactly "$case_dir" .png .photo.png .png.webp .png-1.webp .photo.webp
 }
 
 case_tricky_file_names() {
@@ -547,7 +633,7 @@ case_broken_output_is_not_success() {
 			echo "existing" >"$d/in/base.$ext"
 			before=$(md5 -q "$d/in/$input")
 			make_encoder_stub "$d/bin" "$cmd" "$kind"
-			out=$(PATH="$d/bin:$PATH" "$conv" "$d/in/$input" 85 "$fmt")
+			out=$(PATH="$d/bin:$PATH" "$conv" "$d/in/$input" 85 "$fmt" 2>/dev/null)
 			assert_prefix "FAIL:" "$out" "[$cmd ${input}→$fmt $kind]"
 			assert_eq "$before" "$(md5 -q "$d/in/$input")" "[$cmd ${input}→$fmt $kind] 元ファイル"
 			assert_eq "existing" "$(cat "$d/in/base.$ext")" "[$cmd ${input}→$fmt $kind] 既存の同名ファイル"
@@ -597,7 +683,7 @@ case_broken_output_with_misleading_path() {
 	out=$("$conv" "$d/  pixelWidth: 9.png" 85)
 	assert_eq "$d/  pixelWidth: 9.webp" "$out" "(前提) 正常なら変換できる"
 	make_encoder_stub "$case_dir/bin" cwebp garbage
-	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$d/  pixelWidth: 9.png" 85)
+	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$d/  pixelWidth: 9.png" 85 2>/dev/null)
 	assert_prefix "FAIL:" "$out" "壊れた出力"
 	assert_dir_exactly "$d" "  pixelWidth: 9.png" "  pixelWidth: 9.webp"
 }
@@ -987,11 +1073,9 @@ case_run_parallel_matches_sequential() {
 		"$repo/run.sh" "$d/in.list" 85 "$par" "$d/wd" >"$d/out.txt" 2>/dev/null
 		# TMP と LIST はパスが毎回変わるので、値ではなく件数だけを見る。
 		# FAIL は理由まで比べる (並列のときだけ理由が変わる退行を捕まえる)。
-		# 理由には入力の絶対パスが入っていて p1 / p0 で必ず食い違うので、
-		# ディレクトリの部分だけ落としてから比べる。
 		s=$(grep -E '^(CONVERTED|SKIPPED|UNPROCESSED)'$'\t' "$d/out.txt" | sort)
 		s="$s
-$(awk -F'\t' '$1 == "FAIL" {gsub(/\/[^ ]*\//, "", $3); print $1 "\t" $2 "\t" $3}' "$d/out.txt" | sort)
+$(awk -F'\t' '$1 == "FAIL"' "$d/out.txt" | sort)
 LIST:$(nul_paths "$(sum "$d/out.txt" LIST)" basename)"
 		if [ "$par" = "1" ]; then summary1=$s; else summary0=$s; fi
 	done
@@ -1052,6 +1136,20 @@ case_run_rename_contract() {
 	assert_eq "$case_dir/BASE-1.jpg"$'\n'"$case_dir/BASE.jpg" \
 		"$(nul_lines "$(sum "$out" RENAME)")" \
 		"リネーム先は元ファイルと同じ名前で拡張子だけ小文字"
+}
+
+# 名前が拡張子だけ (.png) のファイルを同じ形式のまま余白だけ削った場合も、
+# ゴミ箱へ移したあとで元の名前に戻せること
+case_run_rename_dotfile() {
+	local out="$case_dir/out.txt"
+	mkdir -p "$case_dir"
+	make_trim_sandbox "$case_dir/bin"
+	cp "$assets/base.png" "$case_dir/.png"
+	mklist "$case_dir/in.list" "$case_dir/.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" png 1 >"$out" 2>/dev/null
+	assert_eq "$case_dir/.png.png"$'\n'"$case_dir/.png" \
+		"$(nul_lines "$(sum "$out" RENAME)")" "RENAME の中身"
+	assert_eq "$case_dir/.png" "$(nul_lines "$(sum "$out" LIST)")" "LIST の中身"
 }
 
 # フォルダは AppleScript から末尾 / 付きで渡ってくる。ファイル名を / で
@@ -1116,6 +1214,22 @@ case_run_tab_in_reason() {
 	mklist "$case_dir/in.list" "$case_dir/base.png"
 	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
 	assert_eq "FAIL"$'\t'"base.png"$'\t'"a b" "$(grep '^FAIL' "$out")" "FAIL 行"
+}
+
+# 理由が空の FAIL: でも、失敗として数えること。数え落とすと、変換できていない
+# ファイルがどこにも報告されない。
+case_run_empty_reason() {
+	mkdir -p "$case_dir/bin"
+	setup base.png
+	local out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	printf '#!/bin/sh\necho FAIL:\n' >"$case_dir/bin/convert.sh"
+	chmod +x "$case_dir/bin/convert.sh"
+	mklist "$case_dir/in.list" "$case_dir/base.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "FAIL"$'\t'"base.png"$'\t'"変換失敗" "$(grep '^FAIL' "$out")" "FAIL 行"
+	assert_eq "0" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
 }
 
 # 同じ形式のまま余白だけ削る経路の失敗。出力は元ファイルの隣に "-1" 付きで
@@ -1234,6 +1348,10 @@ cases=(
 	case_bad_arguments
 	case_folder_is_rejected
 	case_broken_file_leaves_nothing
+	case_reason_unreadable
+	case_reason_too_large
+	case_reason_encoder_failure
+	case_dotfile_name
 	case_tricky_file_names
 	case_broken_output_is_not_success
 	case_truncated_by_failed_mv
@@ -1257,9 +1375,11 @@ cases=(
 	case_run_parallel_matches_sequential
 	case_run_tricky_file_names
 	case_run_rename_contract
+	case_run_rename_dotfile
 	case_run_folder_with_trailing_slash
 	case_run_result_does_not_leak
 	case_run_tab_in_reason
+	case_run_empty_reason
 	case_run_no_rename_without_extension
 	case_run_broken_output_not_in_list
 	case_run_broken_trim_keeps_original
