@@ -1,10 +1,12 @@
 // 画像の周囲にある単色の余白を測り、切り出すべき矩形を返す。
+// --orientation を付けると、代わりに EXIF の向きを返す。
 //
 // 切り出しもエンコードも行わない。実際に切り出すのは convert.sh が呼ぶ
 // cwebp (-crop) と sips (-c/--cropOffset) で、このバイナリは矩形を返すだけ。
-// 画像は読むだけで、どのファイルも書き換えない。
+// 画像は読むだけで、どのファイルも書き換えない。向きも同じで、回すのは sips。
 //
 //   使い方: Trim <入力ファイル>
+//           Trim --orientation <入力ファイル>
 //
 //   出力(stdout): 必ず 1 行。終了コードは常に 0。
 //     "<x> <y> <w> <h> <W> <H>"  切り出すべき矩形と、元画像のピクセル寸法
@@ -14,6 +16,10 @@
 //   元画像の寸法まで返すのは、呼び出し側が矩形の妥当性を検証できるようにするため。
 //   sips は範囲外の --cropOffset をエラーにせず黙ってクランプするので、
 //   矩形が壊れていても「変換成功」になり、別の絵で元ファイルが削除されうる。
+//
+//   --orientation のとき: 1〜8 のどれか 1 つ。向きの情報が無い・読めないときは 1。
+//   矩形は向きを適用する前のピクセル座標なので、切り出してから回すこと。
+//   (sips -g orientation は常に <nil> を返すので使えない)
 //
 // 余白の判定は完全一致のみ。1 ピクセルでも色が違えばそこで止める。
 // JPEG のノイズが乗った余白は削り残るが、削りすぎるより削り足りない方に倒す。
@@ -41,6 +47,17 @@ func nothingToTrim() -> Never {
 
 let args = CommandLine.arguments
 guard args.count >= 2, !args[1].isEmpty else { fail("引数なし") }
+
+if args.count >= 3, args[1] == "--orientation" {
+	// 画素は展開しない。プロパティだけ読む。
+	let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[2]) as CFURL, nil)
+	let properties = source.flatMap {
+		CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
+	}
+	let value = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+	print((1 ... 8).contains(value) ? value : 1)
+	exit(0)
+}
 
 let url = URL(fileURLWithPath: args[1])
 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),

@@ -17,6 +17,7 @@ shell_files=(
 	"$here/lint.sh"
 	"$here/tests/run.sh"
 	"$here/tests/bundle.sh"
+	"$here/tests/quad.sh"
 )
 
 fail=0
@@ -49,7 +50,7 @@ done
 
 # 2. shellcheck (未インストールなら SKIP)
 if command -v shellcheck >/dev/null 2>&1; then
-	run_check "shellcheck" shellcheck "${shell_files[@]}"
+	run_check "shellcheck" shellcheck -x -P SCRIPTDIR "${shell_files[@]}"
 else
 	skip "shellcheck (brew install shellcheck shfmt)"
 fi
