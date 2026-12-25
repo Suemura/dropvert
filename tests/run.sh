@@ -319,6 +319,19 @@ case_gif_to_webp() {
 	assert_dir_exactly "$case_dir" base.gif base.webp
 }
 
+# 相対パスや、ドットを含むディレクトリ・拡張子の無い名前でも出力先が狂わないこと
+case_relative_and_dotted_paths() {
+	mkdir -p "$case_dir/v1.0"
+	cp "$assets/base.png" "$case_dir/rel.png"
+	cp "$assets/base.png" "$case_dir/v1.0/noext"
+	assert_eq "./rel.webp" "$(cd "$case_dir" && "$conv" rel.png 85)" "相対パスの出力"
+	assert_eq "$case_dir/v1.0/noext.webp" "$("$conv" "$case_dir/v1.0/noext" 85)" "拡張子なしの出力"
+	assert_dir_exactly "$case_dir/v1.0" noext noext.webp
+	assert_image "$case_dir/rel.webp" webp
+	assert_eq "$case_dir/rel-1.webp" "$("$conv" "$case_dir//rel.png" 85 WEBP)" \
+		"連続した / と大文字の出力形式"
+}
+
 # HEIC は sips で PNG に中間変換してから cwebp に渡す経路
 case_heic_to_webp() {
 	setup base.heic
@@ -861,6 +874,84 @@ case_run_rename_contract() {
 		"リネーム先は元ファイルと同じ名前で拡張子だけ小文字"
 }
 
+# フォルダは AppleScript から末尾 / 付きで渡ってくる。ファイル名を / で
+# 切り出すだけだと空になり、失敗アラートに何が失敗したのか出なくなる。
+case_run_folder_with_trailing_slash() {
+	mkdir -p "$case_dir/フォルダ v1.0"
+	local out
+	out="$case_dir/out.txt"
+	local want="FAIL"$'\t'"フォルダ v1.0"$'\t'"フォルダはスキップ"
+	mklist "$case_dir/in.list" "$case_dir/フォルダ v1.0/" "$case_dir/フォルダ v1.0//"
+	"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "$want"$'\n'"$want" "$(grep '^FAIL' "$out")" "FAIL 行にフォルダ名が入る"
+	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
+}
+
+# 結果を読めなかったファイルに、1 つ前のファイルの結果が流用されないこと。
+# 流用されると、変換に失敗した元ファイルが成功扱いで LIST に載り、削除される。
+case_run_result_does_not_leak() {
+	mkdir -p "$case_dir/bin" "$case_dir/src"
+	local out list
+	out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	# b だけ何も返さずに終わるスタブ
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+case "$1" in */b.png) exit 0 ;; esac
+echo made >"${1%.*}.webp"
+echo "${1%.*}.webp"
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	for name in a b c; do cp "$assets/base.png" "$case_dir/src/$name.png"; done
+	mklist "$case_dir/in.list" "$case_dir/src/a.png" "$case_dir/src/b.png" "$case_dir/src/c.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "2" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "FAIL"$'\t'"b.png"$'\t'"変換プロセスが異常終了" "$(grep '^FAIL' "$out")" "FAIL 行"
+	list=$(sum "$out" LIST)
+	assert_eq "a.png c.png " "$(nul_paths "$list" basename)" "LIST に失敗したファイルが載らない"
+
+	# 入力パスの側を読めなくなった場合。結果だけは成功を返しているので、
+	# 1 つ前の入力パスが残っていると a.png が 2 回 LIST に載る。
+	cat >"$case_dir/bin/convert.sh" <<STUB
+#!/bin/bash
+case "\$1" in */b.png) rm -f "$case_dir/wd2/inputs/0002" ;; esac
+echo made >"\${1%.*}.webp"
+echo "\${1%.*}.webp"
+STUB
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "2" "$(sum "$out" CONVERTED)" "[inputs 欠落] 変換できた件数"
+	assert_eq "FAIL"$'\t'"-"$'\t'"入力パスを読めない" "$(grep '^FAIL' "$out")" "[inputs 欠落] FAIL 行"
+	assert_eq "a.png c.png " "$(nul_paths "$(sum "$out" LIST)" basename)" "[inputs 欠落] LIST の中身"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "[inputs 欠落] stderr に何も出ない"
+}
+
+# 理由にタブが入っていても FAIL 行が 3 列のままであること
+case_run_tab_in_reason() {
+	mkdir -p "$case_dir/bin"
+	setup base.png
+	local out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	printf '#!/bin/sh\nprintf "FAIL:a\\tb\\n"\n' >"$case_dir/bin/convert.sh"
+	chmod +x "$case_dir/bin/convert.sh"
+	mklist "$case_dir/in.list" "$case_dir/base.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "FAIL"$'\t'"base.png"$'\t'"a b" "$(grep '^FAIL' "$out")" "FAIL 行"
+}
+
+# 拡張子の無い "webp" という名前は、同じ形式の入力ではない。元ファイルが
+# 出力名 (webp.webp) を占有していないので、リネームを頼んではいけない。
+case_run_no_rename_without_extension() {
+	setup base.png
+	local out="$case_dir/out.txt"
+	make_trim_sandbox "$case_dir/bin"
+	cp "$assets/base.webp" "$case_dir/webp"
+	: >"$case_dir/webp.webp"
+	echo webp >"$case_dir/in.list"
+	(cd "$case_dir" && ./bin/run.sh in.list 85 1 "$case_dir/wd" webp 1) >"$out" 2>/dev/null
+	assert_eq "1" "$(sum "$out" CONVERTED)" "(前提) 変換される"
+	assert_eq "0" "$(sum_lines "$out" RENAME)" "RENAME は出ない"
+}
+
 # 元ファイルをゴミ箱へ送る前の最後の砦。convert.sh が異常終了したり、
 # 検証をすり抜けた 0 バイトの出力を返したりしたときに、run.sh が
 # それを「変換成功」と数えて LIST に載せてしまうと元ファイルが失われる。
@@ -909,6 +1000,7 @@ cases=(
 	case_tiff_to_webp
 	case_gif_to_webp
 	case_heic_to_webp
+	case_relative_and_dotted_paths
 	case_output_avif
 	case_output_jpeg
 	case_output_png
@@ -937,6 +1029,10 @@ cases=(
 	case_run_parallel_matches_sequential
 	case_run_tricky_file_names
 	case_run_rename_contract
+	case_run_folder_with_trailing_slash
+	case_run_result_does_not_leak
+	case_run_tab_in_reason
+	case_run_no_rename_without_extension
 	case_run_guards_before_delete
 )
 
