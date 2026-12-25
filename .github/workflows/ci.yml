@@ -72,3 +72,8 @@ jobs:
 
       - name: 署名を検証
         run: codesign --verify --deep --strict "$RUNNER_TEMP/out/Dropvert.app"
+
+      # ランナーには Homebrew の webp も入っているが、このテストは PATH を絞って
+      # 同梱版だけで変換できることを見る。
+      - name: 同梱の WebP ツール
+        run: ./tests/bundle.sh "$RUNNER_TEMP/out/Dropvert.app"

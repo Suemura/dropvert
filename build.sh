@@ -35,6 +35,49 @@ trap 'rm -rf "$build_tmp"' EXIT
 "$swiftc_bin" ${swiftc_sdk[@]+"${swiftc_sdk[@]}"} -O -o "$build_tmp/Prefs" "$src_dir/Prefs.swift"
 "$swiftc_bin" ${swiftc_sdk[@]+"${swiftc_sdk[@]}"} -O -o "$build_tmp/Trim" "$src_dir/Trim.swift"
 
+# 同梱する WebP ツール。Google が配布している公式バイナリを使う (Homebrew の
+# ものは依存する dylib が多く、ビルドした macOS より古い環境で動かない)。
+# Apple シリコン用だけを入れる。
+# 版を上げるときは、下の 2 つと THIRD_PARTY_LICENSES.txt を一緒に更新すること。
+# 手順は CLAUDE.md「同梱している WebP ツール」を参照。
+webp_version="1.6.0"
+webp_sha256="bc6bf84cc70f3f8574fba797d1e4a7dea4feebe9fa4be919f202413ea2b3b8f2"
+webp_name="libwebp-$webp_version-mac-arm64"
+webp_url="https://storage.googleapis.com/downloads.webmproject.org/releases/webp/$webp_name.tar.gz"
+webp_archive="$src_dir/.cache/$webp_name.tar.gz"
+
+webp_archive_ok() {
+	[ -f "$webp_archive" ] &&
+		echo "$webp_sha256  $webp_archive" | shasum -a 256 --check --status
+}
+
+if ! webp_archive_ok; then
+	echo "WebP ツールを取得しています: $webp_url"
+	mkdir -p "$src_dir/.cache"
+	# 途中で切れたファイルをキャッシュに残さないよう、別名で受けてから移す
+	if ! curl --fail --silent --show-error --location --proto '=https' \
+		--connect-timeout 20 --retry 2 -o "$build_tmp/webp.tar.gz" "$webp_url"; then
+		echo "WebP ツールを取得できませんでした。ネットワーク接続を確認するか、上の URL のファイルを $src_dir/.cache/ に置いてください" >&2
+		exit 1
+	fi
+	mv -f "$build_tmp/webp.tar.gz" "$webp_archive"
+	if ! webp_archive_ok; then
+		rm -f "$webp_archive"
+		echo "取得した WebP ツールの SHA-256 が一致しません: $webp_url" >&2
+		exit 1
+	fi
+fi
+# 展開と署名もここで済ませる。失敗しうる処理を、既存のアプリを消したあとに残さない。
+webp_tools="$build_tmp/webp"
+mkdir -p "$webp_tools"
+tar -xzf "$webp_archive" -C "$webp_tools" --strip-components 2 \
+	"$webp_name/bin/cwebp" "$webp_name/bin/gif2webp"
+cp "$src_dir/THIRD_PARTY_LICENSES.txt" "$webp_tools/"
+# ブラウザで取得したファイルを .cache/ に置いた場合、検疫属性が付いていることがある
+xattr -c "$webp_tools/cwebp" "$webp_tools/gif2webp"
+codesign --force --sign - "$webp_tools/cwebp"
+codesign --force --sign - "$webp_tools/gif2webp"
+
 mkdir -p "$dest_dir"
 rm -rf "$app"
 
@@ -51,6 +94,10 @@ chmod +x "$app/Contents/Resources/Prefs"
 # Trim は convert.sh が自分と同じディレクトリから探すので、必ず並べて置く
 cp "$build_tmp/Trim" "$app/Contents/Resources/Trim"
 chmod +x "$app/Contents/Resources/Trim"
+
+# 専用のディレクトリに置く。droplet がここを PATH の先頭に足すので、
+# 他のファイル (convert.sh など) がコマンドとして見えないようにするため。
+cp -R "$webp_tools" "$app/Contents/Resources/webp"
 
 plist="$app/Contents/Info.plist"
 

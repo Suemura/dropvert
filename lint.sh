@@ -16,6 +16,7 @@ shell_files=(
 	"$here/build.sh"
 	"$here/lint.sh"
 	"$here/tests/run.sh"
+	"$here/tests/bundle.sh"
 )
 
 fail=0
