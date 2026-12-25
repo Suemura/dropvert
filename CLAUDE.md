@@ -13,7 +13,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 この 3 点はプロジェクトの根幹であり、リファクタリングで壊してはいけません。
 
 1. **設定を触らなくても使える** — デフォルト値だけで実用的に動く状態を保つ。設定はダブルクリック（`on run`）で開く 1 枚のウィンドウ（`Prefs.swift`）に収め、タブやセクション分けが必要になるほど項目を増やさない。保存ボタンは置かず、値を変えた瞬間に保存する。ドロップ時（`on open`）の操作は増やさない（設定画面を経由させない・変換前に確認を挟まない）。常駐プロセスや独自形式の設定ファイルは追加せず、保存先は `defaults`（`io.github.suemura.dropvert`）を使う。進行度表示は AppleScript アプレットが標準で出す進捗ウィンドウ（`progress` プロパティ）だけを使い、処理が終われば自動で消えるものに限る
-2. **元ファイルの削除は必ず検証の後** — 出力ファイルの存在とサイズ 0 でないことを確認して初めてゴミ箱へ移動する。`rm` は使わず `NSFileManager` の `trashItemAtURL` を使う（「元に戻す」を残す）。変換に失敗したファイルは絶対に削除しない
+2. **元ファイルの削除は必ず検証の後** — 変換コマンドが正常に終了し、出力ファイルがサイズ 0 でなく対象の形式として読めることを確認して初めてゴミ箱へ移動する。`rm` は使わず `NSFileManager` の `trashItemAtURL` を使う（「元に戻す」を残す）。変換に失敗したファイルは絶対に削除しない
 3. **既存ファイルを上書きしない** — 出力名が衝突したら `-1`, `-2` … を付けて退避する
 
 ## ファイル構成と役割
@@ -100,7 +100,7 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（40 ケース、10 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（46 ケース、10 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -233,6 +233,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 - **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは `cwebp`（`brew install webp`）が担当します。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
+- **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。この 3 形式は、エンコーダの終了コードと一時ファイル経由の `mv` が頼りなので、どちらも外さないでください
 - **`sips` の出力を予約済みの出力ファイルへ直接書かせないでください**。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `mv` しています
 - **`set -u` の下で空配列を展開しないでください**。macOS の `/bin/bash` は 3.2 で、`arr=()` に対する `"${arr[@]}"` が `unbound variable` になります。`convert.sh` の `sips` オプション配列は必ず 1 要素以上を持たせ、`build.sh` の `swiftc_sdk` は空になりうるので `${arr[@]+"${arr[@]}"}` で展開しています。**`bash -n` では検出できません**（実行して初めて落ちます）。しかもこの環境では `swiftc` が Xcode のライセンス未同意で落ちてフォールバック側（配列に要素がある）を通るため、ライセンス同意済みの環境でしか露見しません。`swiftc` のスタブを PATH の先頭に置いて確かめられます
 - **ビルド後に bundle の中身を書き換えたら必ず再署名してください**。`osacompile` はアプリに ad-hoc 署名を付けます。その後 `Info.plist` や `Resources/` を変更すると署名が壊れ、`codesign --verify` が `invalid Info.plist (plist or signature have been modified)` を返す状態になります。この状態のアプリは macOS から不正扱いされ、**TCC の権限ダイアログが表示されないまま権限が拒否されます**（AppleEvents ならエラー -1743）。`build.sh` は最後に `codesign --force --sign -` を実行して検証まで行います

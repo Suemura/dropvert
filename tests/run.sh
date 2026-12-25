@@ -262,6 +262,32 @@ make_trim_sandbox() {
 	return 0
 }
 
+# 外部コマンドの失敗を再現するスタブ。PATH の先頭に置いて使う。
+#   nonzero : 読める出力を書いたうえで異常終了する。終了コードを見ていないと
+#             気づけない (壊れた出力にすると、中身の検証だけで落ちてしまう)
+#   garbage : 壊れた出力を書いて正常終了する。中身を見ていないと気づけない
+# 出力先は -o / --out の次の引数。それが無い呼び出し (sips -g など) は本物に渡す。
+make_encoder_stub() {
+	# <ディレクトリ> <コマンド名> <nonzero|garbage>
+	local real action
+	real=$(command -v "$2")
+	# $a はスタブの中で展開される。ここで展開させない。
+	# shellcheck disable=SC2016
+	action='echo "broken output" >"$a"; exit 0'
+	[ "$3" = "nonzero" ] && action="\"$real\" \"\$@\"; exit 1"
+	mkdir -p "$1"
+	cat >"$1/$2" <<STUB
+#!/bin/bash
+prev=""
+for a in "\$@"; do
+	case "\$prev" in -o | --out) $action ;; esac
+	prev=\$a
+done
+exec "$real" "\$@"
+STUB
+	chmod +x "$1/$2"
+}
+
 # ケース専用のディレクトリに素材を置く。ケース同士が混ざらず、
 # そのディレクトリを丸ごと見れば残骸の有無が分かる。
 setup() {
@@ -499,6 +525,81 @@ case_tricky_file_names() {
 		"with space.png" "with space.webp" \
 		"日本語.png" "日本語.webp" \
 		"絵文字🎨.png" "絵文字🎨.webp"
+}
+
+# 異常終了したコマンドの出力 (nonzero) も、正常終了したのに壊れている出力
+# (garbage) も成功にしないこと。成功にすると元ファイルがゴミ箱へ行く。
+case_broken_output_is_not_success() {
+	local row cmd input fmt ext kind d out before
+	# <失敗させるコマンド> <入力> <出力形式> <出力の拡張子>
+	# base.heic は sips の中間変換、base.png → avif / jpeg は sips の直接書き出し
+	for row in "cwebp base.png webp webp" "cwebp base.heic webp webp" \
+		"gif2webp base.gif webp webp" "sips base.heic webp webp" \
+		"sips base.png avif avif" "sips base.png jpeg jpg" "sips base.jpg png png"; do
+		# shellcheck disable=SC2086
+		set -- $row
+		cmd=$1 input=$2 fmt=$3 ext=$4
+		for kind in nonzero garbage; do
+			d="$case_dir/$cmd-$input-$fmt-$kind"
+			mkdir -p "$d/in"
+			cp "$assets/$input" "$d/in/$input"
+			# 既にある同名のファイル。失敗の片付けで巻き込んではいけない。
+			echo "existing" >"$d/in/base.$ext"
+			before=$(md5 -q "$d/in/$input")
+			make_encoder_stub "$d/bin" "$cmd" "$kind"
+			out=$(PATH="$d/bin:$PATH" "$conv" "$d/in/$input" 85 "$fmt")
+			assert_prefix "FAIL:" "$out" "[$cmd ${input}→$fmt $kind]"
+			assert_eq "$before" "$(md5 -q "$d/in/$input")" "[$cmd ${input}→$fmt $kind] 元ファイル"
+			assert_eq "existing" "$(cat "$d/in/base.$ext")" "[$cmd ${input}→$fmt $kind] 既存の同名ファイル"
+			assert_dir_exactly "$d/in" "$input" "base.$ext"
+		done
+	done
+}
+
+# 出力先への mv が途中で失敗した場合 (別のファイルシステムへの copy など)。
+# 途中で切れた JPEG は sips -g では正常に見えるので、mv の失敗を見て弾くしかない。
+case_truncated_by_failed_mv() {
+	setup base.png
+	mkdir -p "$case_dir/bin"
+	cat >"$case_dir/bin/mv" <<'STUB'
+#!/bin/bash
+dest="${!#}"
+head -c "$(($(wc -c <"$2") / 2))" "$2" >"$dest"
+exit 1
+STUB
+	chmod +x "$case_dir/bin/mv"
+	local out
+	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$case_dir/base.png" 85 jpeg 2>/dev/null)
+	assert_eq "FAIL:出力を書き込めない" "$out" "mv の失敗"
+	assert_dir_exactly "$case_dir" base.png bin
+}
+
+# 動く GIF が動く WebP になり、出力の検証で誤って弾かれないこと。
+# 素材は 1x1・2 コマの GIF をその場で書き出す (sips は 1 コマしか作れない)。
+case_animated_gif_to_webp() {
+	mkdir -p "$case_dir"
+	{
+		printf 'GIF89a\1\0\1\0\200\0\0\0\0\0\377\377\377'
+		printf '\41\371\4\0\12\0\0\0\54\0\0\0\0\1\0\1\0\0\2\2\104\1\0'
+		printf '\41\371\4\0\12\0\0\0\54\0\0\0\0\1\0\1\0\0\2\2\114\1\0'
+		printf '\73'
+	} >"$case_dir/anim.gif"
+	assert_eq "$case_dir/anim.webp" "$("$conv" "$case_dir/anim.gif" 85)" "出力パス"
+	assert_eq "2" "$(webpmux -info "$case_dir/anim.webp" 2>/dev/null |
+		awk -F': ' '/Number of frames/ {print $2}')" "フレーム数"
+}
+
+# パスに sips の表示と同じ文字列が入っていても、読めない出力を成功と誤認しないこと
+case_broken_output_with_misleading_path() {
+	local d="$case_dir/  format: webp" out
+	mkdir -p "$d"
+	cp "$assets/base.png" "$d/  pixelWidth: 9.png"
+	out=$("$conv" "$d/  pixelWidth: 9.png" 85)
+	assert_eq "$d/  pixelWidth: 9.webp" "$out" "(前提) 正常なら変換できる"
+	make_encoder_stub "$case_dir/bin" cwebp garbage
+	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$d/  pixelWidth: 9.png" 85)
+	assert_prefix "FAIL:" "$out" "壊れた出力"
+	assert_dir_exactly "$d" "  pixelWidth: 9.png" "  pixelWidth: 9.webp"
 }
 
 # 同じ出力名を狙う入力が同じディレクトリにある場合、採番で退避すること
@@ -938,6 +1039,29 @@ case_run_tab_in_reason() {
 	assert_eq "FAIL"$'\t'"base.png"$'\t'"a b" "$(grep '^FAIL' "$out")" "FAIL 行"
 }
 
+# 同じ形式のまま余白だけ削る経路の失敗。出力は元ファイルの隣に "-1" 付きで
+# 作られ、成功ならリネームで元の名前に置き換わる。失敗時にどちらも起きないこと。
+case_run_broken_trim_keeps_original() {
+	local kind out before d
+	out="$case_dir/out.txt"
+	for kind in nonzero garbage; do
+		d="$case_dir/$kind"
+		mkdir -p "$d"
+		cp "$assets/base.webp" "$d/base.webp"
+		before=$(md5 -q "$d/base.webp")
+		make_trim_sandbox "$case_dir/sandbox-$kind"
+		make_encoder_stub "$case_dir/bin-$kind" cwebp "$kind"
+		mklist "$case_dir/in.list" "$d/base.webp"
+		PATH="$case_dir/bin-$kind:$PATH" "$case_dir/sandbox-$kind/run.sh" \
+			"$case_dir/in.list" 85 1 "$case_dir/wd-$kind" webp 1 >"$out" 2>/dev/null
+		assert_eq "1" "$(sum_lines "$out" FAIL)" "[$kind] FAIL は 1 行 (SKIP ではない)"
+		assert_eq "0" "$(sum_lines "$out" LIST)" "[$kind] LIST は出ない"
+		assert_eq "0" "$(sum_lines "$out" RENAME)" "[$kind] RENAME は出ない"
+		assert_eq "$before" "$(md5 -q "$d/base.webp")" "[$kind] 元ファイル"
+		assert_dir_exactly "$d" base.webp
+	done
+}
+
 # 拡張子の無い "webp" という名前は、同じ形式の入力ではない。元ファイルが
 # 出力名 (webp.webp) を占有していないので、リネームを頼んではいけない。
 case_run_no_rename_without_extension() {
@@ -950,6 +1074,24 @@ case_run_no_rename_without_extension() {
 	(cd "$case_dir" && ./bin/run.sh in.list 85 1 "$case_dir/wd" webp 1) >"$out" 2>/dev/null
 	assert_eq "1" "$(sum "$out" CONVERTED)" "(前提) 変換される"
 	assert_eq "0" "$(sum_lines "$out" RENAME)" "RENAME は出ない"
+}
+
+# 壊れた出力になった元ファイルが LIST に載らないこと (載るとゴミ箱へ送られる)
+case_run_broken_output_not_in_list() {
+	local kind out
+	out="$case_dir/out.txt"
+	for kind in nonzero garbage; do
+		mkdir -p "$case_dir/$kind"
+		cp "$assets/base.png" "$case_dir/$kind/a.png"
+		cp "$assets/base.gif" "$case_dir/$kind/b.gif"
+		make_encoder_stub "$case_dir/bin-$kind" cwebp "$kind"
+		mklist "$case_dir/in.list" "$case_dir/$kind/a.png" "$case_dir/$kind/b.gif"
+		PATH="$case_dir/bin-$kind:$PATH" "$repo/run.sh" "$case_dir/in.list" 85 0 "$case_dir/wd-$kind" >"$out" 2>/dev/null
+		assert_eq "1" "$(sum "$out" CONVERTED)" "[$kind] 変換できた件数"
+		assert_eq "1" "$(sum_lines "$out" FAIL)" "[$kind] FAIL は 1 行"
+		assert_eq "b.gif " "$(nul_paths "$(sum "$out" LIST)" basename)" "[$kind] LIST の中身"
+		assert_dir_exactly "$case_dir/$kind" a.png b.gif b.webp
+	done
 }
 
 # 元ファイルをゴミ箱へ送る前の最後の砦。convert.sh が異常終了したり、
@@ -1014,6 +1156,10 @@ cases=(
 	case_folder_is_rejected
 	case_broken_file_leaves_nothing
 	case_tricky_file_names
+	case_broken_output_is_not_success
+	case_truncated_by_failed_mv
+	case_animated_gif_to_webp
+	case_broken_output_with_misleading_path
 	case_output_name_collision
 	case_parallel_same_input
 	case_trim_flag_without_binary
@@ -1033,6 +1179,8 @@ cases=(
 	case_run_result_does_not_leak
 	case_run_tab_in_reason
 	case_run_no_rename_without_extension
+	case_run_broken_output_not_in_list
+	case_run_broken_trim_keeps_original
 	case_run_guards_before_delete
 )
 
