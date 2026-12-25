@@ -108,6 +108,8 @@ on open droppedItems
 	set convertedCount to 0
 	set skippedCount to 0
 	set unprocessedCount to 0
+	set bytesBefore to ""
+	set bytesAfter to ""
 	set succListPath to ""
 	set renListPath to ""
 	set tmpDir to ""
@@ -252,6 +254,10 @@ on open droppedItems
 					set skippedCount to (item 2 of fields) as integer
 				else if tagName is "UNPROCESSED" and (count of fields) ≥ 2 then
 					set unprocessedCount to (item 2 of fields) as integer
+				else if tagName is "BYTES" and (count of fields) ≥ 3 then
+					-- ここでは数値にしない。解釈に失敗するとゴミ箱への移動と後片付けが飛ぶ
+					set bytesBefore to item 2 of fields
+					set bytesAfter to item 3 of fields
 				else if tagName is "LIST" and (count of fields) ≥ 2 then
 					set succListPath to item 2 of fields
 				else if tagName is "RENAME" and (count of fields) ≥ 2 then
@@ -312,6 +318,9 @@ on open droppedItems
 	if (count of failedList) > 0 then
 		set msg to msg & " / " & (count of failedList as text) & " 件失敗"
 	end if
+	-- サイズは件数の後ろに置く。通知が途中で省略されても件数は読めるように。
+	set sizeSummary to my sizeText(bytesBefore, bytesAfter)
+	if sizeSummary is not "" then set msg to msg & "　" & sizeSummary
 
 	try
 		if trashFailed is not "" then
@@ -374,6 +383,52 @@ on progressText(doneCount, totalCount)
 	if totalCount > 0 then set pct to (doneCount * 100) div totalCount
 	return (doneCount as text) & " / " & (totalCount as text) & " (" & (pct as text) & "%)"
 end progressText
+
+-- 変換前後の合計サイズ「48.2 MB → 8.4 MB（82.6%削減）」。引数はバイト数の文字列。
+-- 表示のためだけの値なので、おかしければ空を返して件数だけの通知にする。
+on sizeText(beforeText, afterText)
+	try
+		set b to beforeText as real
+		set a to afterText as real
+		if b ≤ 0 or a ≤ 0 then return ""
+		set pct to (b - a) / b * 100
+		if pct ≥ 0.05 then
+			-- 出力は必ず 1 バイト以上あるので「100.0%削減」にはしない
+			if pct > 99.9 then set pct to 99.9
+			set change to my oneDecimalText(pct) & "%削減"
+		else if pct ≤ -0.05 then
+			set change to my oneDecimalText(-pct) & "%増加"
+		else
+			set change to "増減なし"
+		end if
+		return my byteText(b) & " → " & my byteText(a) & "（" & change & "）"
+	on error
+		return ""
+	end try
+end sizeText
+
+-- バイト数を Finder と同じ 1000 進の単位で表す。丸めて 1000.0 になる値は
+-- 次の単位へ送る (999,960 バイトは「1000.0 KB」ではなく「1.0 MB」)。
+on byteText(n)
+	if n < 1000 then return ((n as integer) as text) & " B"
+	set unitNames to {"KB", "MB", "GB", "TB"}
+	repeat with i from 1 to count of unitNames
+		set n to n / 1000
+		if n < 999.95 or i is (count of unitNames) then
+			return my oneDecimalText(n) & " " & (item i of unitNames)
+		end if
+	end repeat
+end byteText
+
+-- 正の数を小数 1 桁の文字列にする。1000 以上は整数にする。実数のまま文字列に
+-- すると 10000 から「1.0E+4」になるため (増加率は 100% をいくらでも超えうる)。
+-- round は 2^31 を超えると桁あふれして負の数になるので、大きい値を渡さないこと。
+on oneDecimalText(x)
+	if x ≥ 1000 then return (round x rounding as taught in school) as text
+	-- 小数点の記号が地域の設定で変わらないよう、整数から組み立てる
+	set t to round (x * 10) rounding as taught in school
+	return ((t div 10) as text) & "." & ((t mod 10) as text)
+end oneDecimalText
 
 -- ディレクトリ直下のファイル数を 1 行で返すシェル片。ls や wc を起動せず glob で数える。
 -- 起動直後は results/ がまだ無いことがあり、空のときは glob が "*" のまま残る。

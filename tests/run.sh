@@ -179,7 +179,7 @@ assert_dir_exactly() {
 # ------------------------------------------------ run.sh 層のためのヘルパ
 
 # run.sh のサマリ行のタグ。ここに無いものが stdout に出たら契約違反。
-summary_tags='TMP|CONVERTED|SKIPPED|UNPROCESSED|LIST|RENAME|FAIL'
+summary_tags='TMP|CONVERTED|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|FAIL'
 
 # ディレクトリ直下のファイル数。ls -l | wc -l と違って
 # ディレクトリが無い場合も 0 を返す。
@@ -717,6 +717,81 @@ case_run_summary_shape() {
 	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
 }
 
+# BYTES は変換できたファイルだけの合計。対象外・失敗・未処理のサイズは混ざらない。
+case_run_bytes_counts_only_converted() {
+	setup base.png base.webp
+	local out want
+	out="$case_dir/out.txt"
+	cp "$assets/base.jpg" "$case_dir/日本 語.jpg"
+	echo bad >"$case_dir/broken.png"
+	mklist "$case_dir/in.list" "$case_dir/base.png" "$case_dir/日本 語.jpg" \
+		"$case_dir/base.webp" "$case_dir/broken.png"
+	"$repo/run.sh" "$case_dir/in.list" 85 0 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "2" "$(sum "$out" CONVERTED)" "(前提) 変換できた件数"
+	# base.webp は入力にもあるので、base.png の出力は base-1.webp になる
+	want="$(($(stat -f %z "$case_dir/base.png") + $(stat -f %z "$case_dir/日本 語.jpg")))"
+	want="$want"$'\t'"$(($(stat -f %z "$case_dir/base-1.webp") + $(stat -f %z "$case_dir/日本 語.webp")))"
+	assert_eq "BYTES"$'\t'"$want" "$(grep '^BYTES' "$out")" "BYTES 行"
+}
+
+# 一部でもサイズを取れなければ BYTES を出さない。件数と LIST には影響しないこと。
+case_run_bytes_omitted_when_unreadable() {
+	mkdir -p "$case_dir/bin" "$case_dir/src"
+	local out
+	out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	# b だけ、変換後に元ファイルが消えるスタブ
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+echo made >"${1%.*}.webp"
+case "$1" in */b.png) rm -f "$1" ;; esac
+echo "${1%.*}.webp"
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	cp "$assets/base.png" "$case_dir/src/a.png"
+	cp "$assets/base.png" "$case_dir/src/b.png"
+	mklist "$case_dir/in.list" "$case_dir/src/a.png" "$case_dir/src/b.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "2" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "1" "$(sum_lines "$out" LIST)" "LIST は出る"
+	assert_eq "0" "$(sum_lines "$out" BYTES)" "BYTES は出ない"
+
+	# 3 GB (中身の無いスパースファイル)。合計が指数表記や負の数にならないこと。
+	dd if=/dev/zero of="$case_dir/src/a.png" bs=1 count=0 seek=3221225472 2>/dev/null
+	mklist "$case_dir/in.list" "$case_dir/src/a.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>>"$case_dir/err.txt"
+	assert_eq "BYTES"$'\t'"3221225472"$'\t'"5" "$(grep '^BYTES' "$out")" "大きなファイル"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
+}
+
+# 通知に出すサイズの文言。Dropvert.applescript のハンドラを直接呼ぶ。
+case_applescript_size_text() {
+	local got
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	got=$(osascript - "$case_dir/d.scpt" <<'OSA'
+on run argv
+	set d to load script POSIX file (item 1 of argv)
+	set r to {}
+	repeat with p in {{"48200000", "8400000"}, {"1000", "1123"}, {"1000", "1000"}, {"100000", "99999"}, {"999949", "999"}, {"999950", "999"}, {"100000000", "10"}, {"536870912", "5000000000"}, {"5000000000", "700000000000"}, {"100", "100000"}, {"0", "5"}, {"x", "5"}}
+		set end of r to d's sizeText(item 1 of p, item 2 of p)
+	end repeat
+	set AppleScript's text item delimiters to linefeed
+	return r as text
+end run
+OSA
+	)
+	assert_eq "48.2 MB → 8.4 MB（82.6%削減）
+1.0 KB → 1.1 KB（12.3%増加）
+1.0 KB → 1.0 KB（増減なし）
+100.0 KB → 100.0 KB（増減なし）
+999.9 KB → 999 B（99.9%削減）
+1.0 MB → 999 B（99.9%削減）
+100.0 MB → 10 B（99.9%削減）
+536.9 MB → 5.0 GB（831.3%増加）
+5.0 GB → 700.0 GB（13900%増加）
+100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
+}
+
 # 成功が 0 件なら LIST 行そのものが出ないこと
 case_run_no_success_no_list() {
 	setup base.webp
@@ -727,6 +802,7 @@ case_run_no_success_no_list() {
 	assert_eq "0" "$(sum "$out" CONVERTED)" "変換できた件数"
 	assert_eq "1" "$(sum "$out" SKIPPED)" "対象外の件数"
 	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
+	assert_eq "0" "$(sum_lines "$out" BYTES)" "BYTES は出ない"
 	assert_summary_only "$out"
 }
 
@@ -887,6 +963,9 @@ STUB
 	# 未着手は変換されない。スタブが作った出力の数が CONVERTED と一致する。
 	outputs=$(find "$case_dir/src" -name '*.webp' | grep -c . || true)
 	assert_eq "$converted" "$outputs" "変換された件数 = 生成された出力の数"
+	# 中断しても、サイズは変換できた分だけの合計になる (スタブの出力は 5 バイト)
+	assert_eq "BYTES"$'\t'"$((converted * $(stat -f %z "$assets/base.png")))"$'\t'"$((converted * 5))" \
+		"$(grep '^BYTES' "$out")" "BYTES は変換できた分だけ"
 	# 件数は NUL の数で数える。空白を含む名前でも狂わない。
 	assert_eq "$converted" "$(nul_lines "$(sum "$out" LIST)" | grep -c . || true)" \
 		"LIST の件数 = CONVERTED"
@@ -1165,6 +1244,9 @@ cases=(
 	case_trim_flag_without_binary
 	case_readonly_directory
 	case_run_summary_shape
+	case_run_bytes_counts_only_converted
+	case_run_bytes_omitted_when_unreadable
+	case_applescript_size_text
 	case_run_no_success_no_list
 	case_run_workdir_contract
 	case_run_exit_is_always_created
