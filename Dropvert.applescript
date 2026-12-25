@@ -12,6 +12,11 @@ property defaultOriginal : "trash"
 property defaultTrim : "off"
 -- 同時に変換する数。"0" で CPU コア数 (hw.ncpu)、"1" で逐次実行
 property parallelism : "0"
+-- 進行度を確認する間隔 (秒)。変換が終わってから通知までの待ち時間の上限にもなる。
+-- 短くするほど CPU を使う。0.15 は、変換を妨げない範囲で選んだ値 (0.1 だと増える)。
+property pollInterval : 0.15
+-- プロセスの生存確認 (ps) を挟む間隔。確認 7 回に 1 回 = 約 1 秒ごと。
+property aliveCheckEvery : 7
 
 -- 設定画面。同梱した Prefs (Swift 製) を開くだけ。設定の中身はあちらが持つ。
 --
@@ -161,17 +166,32 @@ on open droppedItems
 		end try
 
 		-- 進行度の見張り。1 回の呼び出しで「完了件数」と「まだ動いているか」を取る。
-		-- 終了判定は exit ファイルと kill -0 の二重。run.sh が異常終了しても抜けられる。
-		set statusCmd to "/bin/ls -1 " & quoted form of (workDir & "/results") & " 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' '; " & my aliveCmd(workDir, runnerPID)
+		-- 終了判定は exit ファイルとプロセスの生存確認の二重。run.sh が異常終了しても
+		-- 抜けられる。普段は exit ファイルだけを見て、外部コマンド (ps) が要る生存確認は
+		-- 間引く。シェルの組み込みだけで済む分、短い間隔で回しても CPU を使わない。
+		set countPart to my countCmd(workDir & "/results")
+		set quickCmd to countPart & "if [ -e " & quoted form of (workDir & "/exit") & " ]; then echo DONE; else echo RUN; fi"
+		set fullCmd to countPart & my aliveCmd(workDir, runnerPID)
+		set pollCount to 0
+		set shownCount to 0
 		try
 			repeat
-				set statusText to do shell script statusCmd
+				set pollCount to pollCount + 1
+				if pollCount mod aliveCheckEvery is 0 then
+					set statusText to do shell script fullCmd
+				else
+					set statusText to do shell script quickCmd
+				end if
 				set doneCount to (paragraph 1 of statusText) as integer
 				if doneCount > totalCount then set doneCount to totalCount
-				set progress completed steps to doneCount
-				set progress additional description to my progressText(doneCount, totalCount)
+				-- 進捗ウィンドウの描き直しは確認そのものより重いので、変わったときだけ行う
+				if doneCount is not shownCount then
+					set progress completed steps to doneCount
+					set progress additional description to my progressText(doneCount, totalCount)
+					set shownCount to doneCount
+				end if
 				if (paragraph 2 of statusText) is "DONE" then exit repeat
-				delay 0.3
+				delay pollInterval
 			end repeat
 		on error errMsg number errNum
 			-- -128 は進捗ウィンドウの「停止」。それ以外 (見張り自体の失敗) も
@@ -354,6 +374,13 @@ on progressText(doneCount, totalCount)
 	if totalCount > 0 then set pct to (doneCount * 100) div totalCount
 	return (doneCount as text) & " / " & (totalCount as text) & " (" & (pct as text) & "%)"
 end progressText
+
+-- ディレクトリ直下のファイル数を 1 行で返すシェル片。ls や wc を起動せず glob で数える。
+-- 起動直後は results/ がまだ無いことがあり、空のときは glob が "*" のまま残る。
+-- どちらも 0 を返すこと (数字が返らないと、見張りの失敗とみなして中止してしまう)。
+on countCmd(d)
+	return "set --; cd " & quoted form of d & " 2>/dev/null && set -- *; if [ -e \"$1\" ]; then echo $#; else echo 0; fi; "
+end countCmd
 
 -- run.sh がまだ動いているかを 1 行で返すシェル片。exit ファイルが先で、
 -- 無ければプロセスの生存を見る (消えていれば DONE)。
