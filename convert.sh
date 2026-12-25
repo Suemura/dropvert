@@ -186,13 +186,33 @@ fi
 
 tmpdir=""
 out=""
+verified=0
 cleanup() {
 	[ -n "$tmpdir" ] && rm -rf "$tmpdir"
-	# 名前を予約しただけで中身を書けなかった出力は残さない
-	if [ -n "$out" ] && [ -e "$out" ] && [ ! -s "$out" ]; then rm -f "$out"; fi
+	# 成功が確定していない出力は残さない。$out が入るのは下の予約に成功した
+	# あとだけなので、もともとあった同名のファイルを消すことはない。
+	if [ -n "$out" ] && [ "$verified" != "1" ]; then rm -f "$out"; fi
 	return 0
 }
 trap cleanup EXIT
+
+# 出力が対象の形式として読めるか。エンコーダが成功を返しても中身が壊れて
+# いれば、それを「変換成功」として元ファイルをゴミ箱へ送ることになる。
+#
+# sips -g は読めないファイルにも 0 を返し、寸法を <nil> と表示する。
+# 終了コードではなく表示された値を見ること。1 行目には出力のパスが入るので、
+# パスの中身と取り違えないよう行頭から照合する。
+#
+# 途中で切れた WebP はこれで分かる。JPEG / PNG / AVIF は先頭さえ読めれば寸法が
+# 出てしまうが、そちらは sips の終了コードを見てから mv しているので二重になる。
+is_readable_output() {
+	local info
+	info=$(sips -g format -g pixelWidth "$1" 2>/dev/null) || return 1
+	case "$info" in
+	*$'\n'"  format: $fmt"$'\n'"  pixelWidth: "[1-9]*) return 0 ;;
+	esac
+	return 1
+}
 
 # 出力名の衝突回避。
 # 並列実行では複数プロセスが同時に同じ名前を掴みうるため、noclobber で予約する。
@@ -219,7 +239,10 @@ if [ -z "$out" ]; then
 	exit 0
 fi
 
+# 外部コマンドの終了コードは必ず rc に受ける。途中まで書いて失敗すると、
+# 0 バイトでない壊れた出力が残るため、サイズだけでは成否を判断できない。
 err=""
+rc=0
 case "$fmt" in
 webp)
 	# WebP だけは sips が書き出せない (読み込み専用)。cwebp / gif2webp が担当する。
@@ -230,11 +253,11 @@ webp)
 	fi
 	case "$ext" in
 	png | jpg | jpeg | jpe)
-		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$out" 2>&1) || true
+		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$out" 2>&1) || rc=$?
 		;;
 	gif)
 		if command -v gif2webp >/dev/null 2>&1; then
-			err=$(gif2webp -quiet "${qflag[@]}" "$src" -o "$out" 2>&1) || true
+			err=$(gif2webp -quiet "${qflag[@]}" "$src" -o "$out" 2>&1) || rc=$?
 		else
 			err="gif2webp が無い (brew install webp)"
 		fi
@@ -250,12 +273,12 @@ webp)
 		# 測って得たものなので、それを読むツールに渡すのが確実で、中間変換が
 		# 向きを変えた場合でもずれた絵にならない。
 		tmpdir=$(mktemp -d -t dropvert)
-		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$tmpdir/mid.png" 2>&1) || true
-		if [ -s "$tmpdir/mid.png" ]; then
+		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$tmpdir/mid.png" 2>&1) || rc=$?
+		if [ "$rc" -eq 0 ] && [ -s "$tmpdir/mid.png" ]; then
 			# -metadata icc は中間変換でも要る。sips は ICC プロファイルを
 			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
 			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
-			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || true
+			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
 		else
 			err="未対応の画像形式"
 		fi
@@ -293,26 +316,33 @@ avif | jpeg | png)
 	tmpdir=$(mktemp -d -t dropvert)
 	mid="$tmpdir/out.$outext"
 	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$mid" 2>&1); then
-		: # err には sips のエラーメッセージが入っている
+		# err には sips のエラーメッセージが入っている
+		rc=1
 	elif [ ! -s "$mid" ]; then
 		# sips は成功したことになっているが出力が無い。err には成功時の標準出力
 		# (入力パスと出力パス) が入っているので、そのまま理由にすると紛らわしい。
 		err="未対応の画像形式"
+		rc=1
 	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
 	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
-	# 中途半端な出力が残る。サイズだけを見る後段の判定が「成功」と誤認して元ファイルを
-	# 削除しないよう、失敗したら予約したファイルごと消す。
+	# 中途半端な出力が残る。途中で切れた JPEG / PNG / AVIF は後段の
+	# is_readable_output を通ってしまうので、必ずここで失敗にする。
 	elif ! mv -f "$mid" "$out"; then
-		rm -f "$out"
+		rc=1
 		err="出力を書き込めない"
 	fi
 	;;
 esac
 
-if [ ! -s "$out" ]; then
-	rm -f "$out"
+if [ "$rc" -ne 0 ] || [ ! -s "$out" ]; then
 	echo "FAIL:$(printf '%s' "${err:-変換失敗}" | head -1)"
 	exit 0
 fi
+if ! is_readable_output "$out"; then
+	echo "FAIL:出力が壊れている"
+	exit 0
+fi
 
+# ここから先は cleanup が出力を消さない
+verified=1
 echo "$out"
