@@ -14,6 +14,8 @@ set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 conv="$repo/convert.sh"
+# shellcheck source=quad.sh
+. "$repo/tests/quad.sh"
 
 # 変換に要るコマンドが無ければ、テストだけ緑になる余地を作らずに落とす。
 # 複数の名前をまとめて command -v に渡さないこと。macOS の bash 3.2 は
@@ -494,6 +496,122 @@ case_animated_webp_is_skipped() {
 	# トリムが無効なら、そもそも同じ形式なので SKIP
 	assert_eq "SKIP" "$("$conv" "$case_dir/anim.webp" 85 webp)" "アニメーション webp → webp"
 	assert_dir_exactly "$case_dir" anim.webp base.webp base-1.webp bin
+}
+
+# 向きの印が付いた画像は、画素を回してから WebP / AVIF にすること。印を読む Trim は
+# スタブにして、向きごとの操作の対応と経路だけを見る (印の読み取りは bundle.sh)。
+make_orientation_sandbox() {
+	# <ディレクトリ> <向き> [余白の矩形]
+	make_trim_sandbox "$1"
+	cat >"$1/Trim" <<STUB
+#!/bin/sh
+[ "\$1" = "--orientation" ] && echo "$2" || echo "${3:-NONE}"
+STUB
+}
+
+case_orientation_is_applied() {
+	local row n f fmt out size
+	mkdir -p "$case_dir/in"
+	make_quad "$case_dir/in/a.png"
+	sips -s format tiff "$case_dir/in/a.png" --out "$case_dir/in/b.tiff" >/dev/null 2>&1
+	# 8 通りの対応は 1 つの経路で見れば足りる。残りの経路は向き 6 だけで見る
+	# (形式との全組み合わせは bundle.sh が見ている)。
+	for row in "1 a.png webp" "2 a.png webp" "3 a.png webp" "4 a.png webp" \
+		"5 a.png webp" "7 a.png webp" "8 a.png webp" "6 a.png webp" \
+		"6 a.png avif" "6 b.tiff webp" "6 b.tiff avif"; do
+		# shellcheck disable=SC2086
+		set -- $row
+		n=$1 f=$2 fmt=$3
+		make_orientation_sandbox "$case_dir/bin" "$n"
+		# 5〜8 は縦横が入れ替わる
+		if [ "$n" -ge 5 ]; then size="160 240"; else size="240 160"; fi
+		out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 2>/dev/null)
+		assert_eq "$(expected_corners "$n")" "$(corners "$out")" "向き $n ${f}→$fmt"
+		assert_eq "$size" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+			awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "向き $n ${f}→$fmt の寸法"
+		rm -f "$out"
+	done
+	# JPEG は sips が印を引き継ぐ。画素まで回すと二重に回る
+	out=$("$case_dir/bin/convert.sh" "$case_dir/in/a.png" 85 jpeg)
+	assert_eq "RGBY" "$(corners "$out")" "jpeg への変換では回さない"
+	rm -f "$out"
+	assert_dir_exactly "$case_dir/in" a.png b.tiff
+}
+
+# 余白の矩形は回す前の座標。切り出してから回すこと。
+# 左上の赤だけを横長に切り出すと、向き 6 では縦長の赤になる。
+case_orientation_with_trim() {
+	local f fmt out
+	mkdir -p "$case_dir/in"
+	make_quad "$case_dir/in/a.png"
+	sips -s format tiff "$case_dir/in/a.png" --out "$case_dir/in/b.tiff" >/dev/null 2>&1
+	cwebp -quiet -lossless "$case_dir/in/a.png" -o "$case_dir/in/c.webp"
+	make_orientation_sandbox "$case_dir/bin" 6 "5 5 90 50 240 160"
+	for f in a.png b.tiff c.webp; do
+		for fmt in webp avif; do
+			out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 1 2>/dev/null)
+			assert_eq "RRRR" "$(corners "$out")" "${f}→$fmt"
+			assert_eq "50 90" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+				awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "${f}→$fmt の寸法"
+			rm -f "$out"
+		done
+	done
+	# 削れる余白が無ければ、向きの印が付いていても同じ形式は対象外のまま
+	make_orientation_sandbox "$case_dir/bin" 6
+	assert_eq "SKIP" "$("$case_dir/bin/convert.sh" "$case_dir/in/c.webp" 85 webp 1)" "余白なしの webp→webp"
+}
+
+# 途中で切れた画像を sips -r に直接渡すと、欠けた部分を灰色で埋めて成功を返す。
+# それを成功と数えると、元ファイルがゴミ箱へ行く。
+case_orientation_truncated_input() {
+	local f n
+	mkdir -p "$case_dir/in"
+	make_orientation_sandbox "$case_dir/bin" 6
+	for f in base.png base.jpg base.heic base.tiff; do
+		n=$(stat -f %z "$assets/$f")
+		head -c $((n / 2)) "$assets/$f" >"$case_dir/in/$f"
+		assert_prefix "FAIL:" "$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 2>/dev/null)" "途中で切れた $f"
+		assert_dir_exactly "$case_dir/in" "$f"
+		rm -f "$case_dir/in/$f"
+	done
+}
+
+# 回せなかったら失敗にすること (倒れたままの画像を成功にしない)。
+# 一時ディレクトリも残さない。
+case_orientation_failure() {
+	local kind action fmt
+	setup base.png
+	mkdir -p "$case_dir/tmp" "$case_dir/stub"
+	make_orientation_sandbox "$case_dir/bin" 6
+	for kind in nonzero noout; do
+		if [ "$kind" = "nonzero" ]; then action="exit 1"; else action="exit 0"; fi
+		cat >"$case_dir/stub/sips" <<STUB
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = "-r" ] && $action; done
+exec /usr/bin/sips "\$@"
+STUB
+		chmod +x "$case_dir/stub/sips"
+		for fmt in webp avif; do
+			assert_eq "$reason_other" "$(TMPDIR="$case_dir/tmp" PATH="$case_dir/stub:$PATH" \
+				"$case_dir/bin/convert.sh" "$case_dir/base.png" 85 "$fmt" 2>/dev/null)" "[$kind $fmt]"
+			assert_eq "0" "$(count_files "$case_dir/tmp")" "[$kind $fmt] 一時ディレクトリの残り"
+		done
+	done
+	assert_dir_exactly "$case_dir" base.png bin stub tmp
+}
+
+# 向きを読めない・想定外の値でも、変換は従来どおり成功すること
+case_orientation_unknown() {
+	local value want
+	setup base.png
+	"$conv" "$case_dir/base.png" 85 >/dev/null
+	want=$(md5 -q "$case_dir/base.webp")
+	for value in 1 "" 0 9 66 "FAIL:x" "10 10 200 100 240 135"; do
+		make_orientation_sandbox "$case_dir/bin" "$value"
+		rm -f "$case_dir/base.webp"
+		assert_eq "$case_dir/base.webp" "$("$case_dir/bin/convert.sh" "$case_dir/base.png" 85)" "[$value] の出力パス"
+		assert_eq "$want" "$(md5 -q "$case_dir/base.webp")" "[$value] の出力"
+	done
 }
 
 case_unknown_format() {
@@ -1348,6 +1466,11 @@ cases=(
 	case_quality_invalid
 	case_skip_same_format
 	case_animated_webp_is_skipped
+	case_orientation_is_applied
+	case_orientation_with_trim
+	case_orientation_truncated_input
+	case_orientation_failure
+	case_orientation_unknown
 	case_unknown_format
 	case_bad_arguments
 	case_folder_is_rejected

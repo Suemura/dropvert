@@ -7,6 +7,9 @@
 # 作り、アプリは起動しない。
 set -u
 
+# shellcheck source=quad.sh
+. "$(dirname "$0")/quad.sh"
+
 app="${1:-}"
 res="$app/Contents/Resources"
 tools="$res/webp"
@@ -67,6 +70,28 @@ for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_gif.gif; do
 done
 # フレームは ANMF チャンクの数で数える (webpmux は同梱していない)
 check "2" "$(LC_ALL=C grep -ao ANMF "$work/a_gif.webp" | wc -l | tr -d ' ')" "動く GIF のフレーム数"
+
+# 向きの印が付いた画像。印を読む Trim はビルドした物にしか無いので、ここで確かめる。
+make_quad "$work/quad.png"
+sips -s format jpeg "$work/quad.png" --out "$work/quad.jpg" >/dev/null 2>&1
+check "RGBY" "$(corners "$work/quad.jpg")" "(前提) 向きを調べる素材"
+for n in 1 2 3 4 5 6 7 8; do
+	tag_jpeg "$work/quad.jpg" "$n" "$work/o$n.jpg"
+	sips -s format heic "$work/o$n.jpg" --out "$work/h$n.heic" >/dev/null 2>&1
+	check "$n $n" "$("$res/Trim" --orientation "$work/o$n.jpg") $("$res/Trim" --orientation "$work/h$n.heic")" \
+		"(前提) 向き $n の素材"
+	for f in "o$n.jpg" "h$n.heic"; do
+		for fmt in webp avif; do
+			out=$("$res/convert.sh" "$work/$f" 85 "$fmt")
+			# 印が残っていると、表示のときにもう一度回ってしまう
+			check "$(expected_corners "$n") 1" "$(corners "$out") $("$res/Trim" --orientation "$out")" \
+				"向き $n の ${f#*.} を $fmt へ変換"
+		done
+	done
+	# JPEG と PNG では印が引き継がれ、それで正しく表示される
+	out=$("$res/convert.sh" "$work/o$n.jpg" 85 png)
+	check "$(expected_corners "$n") $n" "$(corners "$out") $("$res/Trim" --orientation "$out")" "向き $n の jpg を png へ変換"
+done
 
 if [ "$fail" -ne 0 ]; then
 	echo "bundle: 失敗があります" >&2

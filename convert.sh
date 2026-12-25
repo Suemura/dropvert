@@ -133,7 +133,7 @@ if [ "$sameformat" = "1" ] && [ "$ext" = "webp" ] && is_animated_webp "$src"; th
 fi
 
 # 余白の測定。切り出しそのものは後段のエンコーダ (cwebp / sips) に任せるので、
-# ここで作るのは渡すオプションだけ。中間ファイルは作らない。
+# ここで作るのは渡すオプションだけ。
 #
 # トリムできない事情 (Trim が無い・読めない形式・余白なし・矩形が不正) は
 # すべて「オプションを付けない」に倒す。変換の失敗には昇格させないので、
@@ -189,6 +189,39 @@ if [ ! -w "$dir" ]; then
 	echo "FAIL:書き込み権限なし"
 	exit 0
 fi
+
+# EXIF の向き (Orientation)。カメラやスマートフォンの画像は、画素を回さずに
+# 「回して表示せよ」という印だけを付けていることが多い。
+#
+# JPEG と PNG への書き出しでは sips が印を引き継ぐので、何もしない (sips -r は
+# 印を消さないため、ここで回すと二重に回って表示される)。WebP と AVIF では印が
+# 失われるので、画素のほうを回す。
+#
+# 対象は、sips が印を無視して元の画素のまま展開すると確かめた形式に限る。RAW などは
+# 展開した時点で向きが直っていることがあり、もう一度回すと壊れる。
+#
+# Trim が無い・想定外の値のときは、向きの指定なしとみなす。
+turn=()
+orientation=""
+case "$fmt" in
+webp | avif)
+	case "$ext" in
+	jpg | jpeg | jpe | png | tif | tiff | heic | heif | hif | webp)
+		[ -x "$trimbin" ] && orientation=$("$trimbin" --orientation "$src" 2>/dev/null)
+		;;
+	esac
+	;;
+esac
+# 反転と回転を同時に渡したときの組み合わせは実測で決めた
+case "$orientation" in
+2) turn=(-f horizontal) ;;
+3) turn=(-r 180) ;;
+4) turn=(-f vertical) ;;
+5) turn=(-r 270 -f horizontal) ;;
+6) turn=(-r 90) ;;
+7) turn=(-r 90 -f horizontal) ;;
+8) turn=(-r 270) ;;
+esac
 
 tmpdir=""
 out=""
@@ -253,90 +286,6 @@ fi
 err=""
 reason=""
 rc=0
-case "$fmt" in
-webp)
-	# WebP だけは sips が書き出せない (読み込み専用)。cwebp / gif2webp が担当する。
-	if [ "$q" = "lossless" ]; then
-		qflag=(-lossless)
-	else
-		qflag=(-q "$q")
-	fi
-	case "$ext" in
-	png | jpg | jpeg | jpe)
-		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$out" 2>&1) || rc=$?
-		;;
-	gif)
-		if command -v gif2webp >/dev/null 2>&1; then
-			err=$(gif2webp -quiet "${qflag[@]}" "$src" -o "$out" 2>&1) || rc=$?
-		else
-			reason="gif2webp が無い (brew install webp)"
-		fi
-		;;
-	*)
-		# heic/avif/bmp/psd/jxl/tiff など: sips で PNG に中間変換してから cwebp
-		#
-		# TIFF もここを通す。macOS のツール (sips や Preview) が書き出す TIFF は
-		# タイル形式で、cwebp が読めない ("TIFF tile dimension (512 x 512) is
-		# too large.")。sips を通せばタイルでもストリップでも読める。
-		#
-		# 切り出しは cwebp ではなく前段の sips に付ける。矩形は元ファイルを
-		# 測って得たものなので、それを読むツールに渡すのが確実で、中間変換が
-		# 向きを変えた場合でもずれた絵にならない。
-		tmpdir=$(mktemp -d -t dropvert)
-		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$tmpdir/mid.png" 2>&1) || rc=$?
-		if [ "$rc" -eq 0 ] && [ -s "$tmpdir/mid.png" ]; then
-			# -metadata icc は中間変換でも要る。sips は ICC プロファイルを
-			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
-			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
-			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
-		fi
-		;;
-	esac
-	;;
-avif | jpeg | png)
-	# macOS 標準の sips が書き出せる形式。外部コマンドは要らない。
-	# 品質は formatOptions で渡す。PNG は可逆なので指定しない (sips も無視する)。
-	# JPEG / AVIF に真の可逆は無いため、lossless は最高品質 (best) として扱う。
-	# 配列は必ず 1 要素以上にしておく (bash 3.2 の set -u では空配列の展開が
-	# unbound variable になるため)。
-	sipsopts=(-s format "$fmt")
-	if [ "$fmt" = "avif" ]; then
-		# AVIF は formatOptions に 100 / best を渡すと sips が Error 13 で書き出しに
-		# 失敗する (99 までは成功する)。可逆圧縮も無いので、最高品質は 99 で表す。
-		# sips には formatOptions lossless もあるが、実測では 99 よりずっと小さい
-		# ファイルになり可逆ではないため使わない。
-		if [ "$q" = "lossless" ] || [ "$q" = "100" ]; then
-			q=99
-		fi
-		sipsopts+=(-s formatOptions "$q")
-	elif [ "$fmt" = "jpeg" ]; then
-		# JPEG に可逆圧縮は無い。lossless は最高品質として扱う。
-		if [ "$q" = "lossless" ]; then
-			sipsopts+=(-s formatOptions best)
-		else
-			sipsopts+=(-s formatOptions "$q")
-		fi
-	fi
-	# PNG はもともと可逆なので品質を渡さない (sips も無視する)。
-	# 予約した $out に直接書かせない。sips が途中で失敗すると壊れた非 0 バイトの
-	# ファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除しうる。
-	tmpdir=$(mktemp -d -t dropvert)
-	mid="$tmpdir/out.$outext"
-	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$mid" 2>&1); then
-		rc=1
-	elif [ ! -s "$mid" ]; then
-		# sips は成功したことになっているが出力が無い
-		rc=1
-	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
-	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
-	# 中途半端な出力が残る。途中で切れた JPEG / PNG / AVIF は後段の
-	# is_readable_output を通ってしまうので、必ずここで失敗にする。
-	elif ! mv -f "$mid" "$out"; then
-		rc=1
-		reason="出力を書き込めない"
-	fi
-	;;
-esac
 
 # 失敗の理由を決まった文言から選ぶ。ツールの出力は英語でフルパスも混ざるので、
 # そのまま理由にしない。失敗したときだけ呼ぶので、外部コマンドを使ってよい。
@@ -373,10 +322,146 @@ failure_reason() {
 	echo "変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
 }
 
-if [ "$rc" -ne 0 ] || [ ! -s "$out" ] || ! is_readable_output "$out"; then
+# 予約した出力は cleanup が消す
+fail_conversion() {
 	[ -n "$err" ] && printf '%s\n' "$err" >&2
 	echo "FAIL:${reason:-$(failure_reason)}"
 	exit 0
+}
+
+make_tmpdir() {
+	[ -n "$tmpdir" ] && return
+	if ! tmpdir=$(mktemp -d -t dropvert); then
+		rc=1
+		fail_conversion
+	fi
+}
+
+# 向きが付いた画像は、先に画素を回しておく。WebP と AVIF の書き出しでは向きの
+# 情報が捨てられるので、そのまま渡すと倒れた画像になる。
+#
+# エンコーダには in / inext を渡す。src は差し替えない (失敗の理由を調べるときに
+# 元ファイルを見るため)。
+in="$src"
+inext="$ext"
+if [ "${#turn[@]}" -gt 0 ]; then
+	make_tmpdir
+	# 回す前に、回転なしで全体を読ませて別のファイルにする。理由は 2 つ。
+	# - 途中で切れた画像を sips -r に直接渡すと、欠けた部分を灰色で埋めて成功を
+	#   返す。直接変換なら弾けていた画像で、元ファイルがゴミ箱へ行ってしまう。
+	#   JPEG と PNG は sips が回転なしでも見逃すので、cwebp に読ませる
+	#   HEIC は PNG に書き出させること。TIFF の方が速いが、切れていても成功になる
+	# - 切り出しは回す前の座標なので、先に済ませる必要がある。1 回の sips に
+	#   両方を渡すと、切り出す位置がずれる
+	case "$fmt:$ext" in
+	webp:png | webp:jpg | webp:jpeg | webp:jpe)
+		in="$tmpdir/flat.webp"
+		err=$(cwebp -quiet -lossless -z 0 ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$in" 2>&1) || rc=$?
+		;;
+	*)
+		in="$tmpdir/flat.png"
+		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$in" 2>&1) || rc=1
+		;;
+	esac
+	cropwebp=()
+	cropsips=()
+	if [ "$rc" -eq 0 ] && [ -s "$in" ]; then
+		err=$(sips -s format png "${turn[@]}" "$in" --out "$tmpdir/upright.png" 2>&1) || rc=1
+		in="$tmpdir/upright.png"
+		inext="png"
+	fi
+	# 倒れたままの画像を成功にしない
+	if [ "$rc" -ne 0 ] || [ ! -s "$in" ]; then
+		fail_conversion
+	fi
+fi
+
+case "$fmt" in
+webp)
+	# WebP だけは sips が書き出せない (読み込み専用)。cwebp / gif2webp が担当する。
+	if [ "$q" = "lossless" ]; then
+		qflag=(-lossless)
+	else
+		qflag=(-q "$q")
+	fi
+	case "$inext" in
+	png | jpg | jpeg | jpe)
+		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$out" 2>&1) || rc=$?
+		;;
+	gif)
+		if command -v gif2webp >/dev/null 2>&1; then
+			err=$(gif2webp -quiet "${qflag[@]}" "$in" -o "$out" 2>&1) || rc=$?
+		else
+			reason="gif2webp が無い (brew install webp)"
+		fi
+		;;
+	*)
+		# heic/avif/bmp/psd/jxl/tiff など: sips で PNG に中間変換してから cwebp
+		#
+		# TIFF もここを通す。macOS のツール (sips や Preview) が書き出す TIFF は
+		# タイル形式で、cwebp が読めない ("TIFF tile dimension (512 x 512) is
+		# too large.")。sips を通せばタイルでもストリップでも読める。
+		#
+		# 切り出しは cwebp ではなく前段の sips に付ける。矩形は元ファイルを
+		# 測って得たものなので、それを読むツールに渡すのが確実。
+		make_tmpdir
+		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$tmpdir/mid.png" 2>&1) || rc=$?
+		if [ "$rc" -eq 0 ] && [ -s "$tmpdir/mid.png" ]; then
+			# -metadata icc は中間変換でも要る。sips は ICC プロファイルを
+			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
+			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
+			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
+		fi
+		;;
+	esac
+	;;
+avif | jpeg | png)
+	# macOS 標準の sips が書き出せる形式。外部コマンドは要らない。
+	# 品質は formatOptions で渡す。PNG は可逆なので指定しない (sips も無視する)。
+	# JPEG / AVIF に真の可逆は無いため、lossless は最高品質 (best) として扱う。
+	# 配列は必ず 1 要素以上にしておく (bash 3.2 の set -u では空配列の展開が
+	# unbound variable になるため)。
+	sipsopts=(-s format "$fmt")
+	if [ "$fmt" = "avif" ]; then
+		# AVIF は formatOptions に 100 / best を渡すと sips が Error 13 で書き出しに
+		# 失敗する (99 までは成功する)。可逆圧縮も無いので、最高品質は 99 で表す。
+		# sips には formatOptions lossless もあるが、実測では 99 よりずっと小さい
+		# ファイルになり可逆ではないため使わない。
+		if [ "$q" = "lossless" ] || [ "$q" = "100" ]; then
+			q=99
+		fi
+		sipsopts+=(-s formatOptions "$q")
+	elif [ "$fmt" = "jpeg" ]; then
+		# JPEG に可逆圧縮は無い。lossless は最高品質として扱う。
+		if [ "$q" = "lossless" ]; then
+			sipsopts+=(-s formatOptions best)
+		else
+			sipsopts+=(-s formatOptions "$q")
+		fi
+	fi
+	# PNG はもともと可逆なので品質を渡さない (sips も無視する)。
+	# 予約した $out に直接書かせない。sips が途中で失敗すると壊れた非 0 バイトの
+	# ファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除しうる。
+	make_tmpdir
+	mid="$tmpdir/out.$outext"
+	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$mid" 2>&1); then
+		rc=1
+	elif [ ! -s "$mid" ]; then
+		# sips は成功したことになっているが出力が無い
+		rc=1
+	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
+	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
+	# 中途半端な出力が残る。途中で切れた JPEG / PNG / AVIF は後段の
+	# is_readable_output を通ってしまうので、必ずここで失敗にする。
+	elif ! mv -f "$mid" "$out"; then
+		rc=1
+		reason="出力を書き込めない"
+	fi
+	;;
+esac
+
+if [ "$rc" -ne 0 ] || [ ! -s "$out" ] || ! is_readable_output "$out"; then
+	fail_conversion
 fi
 
 # ここから先は cleanup が出力を消さない

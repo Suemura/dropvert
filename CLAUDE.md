@@ -33,7 +33,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   - `cancel` — 呼び出し側が作ると、未着手のファイルを変換せず `UNPROCESSED` として終える
   - `exit` — 処理を終えると必ず作られる。呼び出し側の待ちループの終了条件
 - `trash.js` — 渡されたパスを `NSFileManager` でゴミ箱へ移動する JXA スクリプト。失敗したパスを 1 行ずつ stdout に返す（**成功時は `undefined` を返して出力を 0 バイトにする**。空文字列を返すと `osascript` が改行を 1 つ出力してしまい、`xargs` の分割数だけ空行が積み上がって失敗と誤判定される）。**ここを Finder への AppleEvent に置き換えてはいけない**（下記「注意点」参照）
-- `Trim.swift` — 単色で塗りつぶされた余白を測り、切り出すべき矩形を返すだけのバイナリ。`swiftc` でビルドして `Contents/Resources/Trim` に同梱する。**切り出しもエンコードも行わず、画像は読むだけ**（実際に切り出すのは `convert.sh` が呼ぶ `cwebp` と `sips`）。stdout は必ず 1 行、終了コードは常に 0:
+- `Trim.swift` — 単色で塗りつぶされた余白を測り、切り出すべき矩形を返すだけのバイナリ。`Trim --orientation <ファイル>` は代わりに EXIF の向きを `1`〜`8` で返す（無い・読めないときは `1`）。`swiftc` でビルドして `Contents/Resources/Trim` に同梱する。**切り出しもエンコードも行わず、画像は読むだけ**（実際に切り出すのは `convert.sh` が呼ぶ `cwebp` と `sips`）。stdout は必ず 1 行、終了コードは常に 0:
   - `<x> <y> <w> <h> <元の幅> <元の高さ>` — 切り出すべき矩形と元画像のピクセル寸法
   - `NONE` — 削る余白が無い / 全面が単色
   - `FAIL:理由` — 画像として読めない
@@ -44,12 +44,15 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   - 対象外 → `SKIP`（入力が出力形式と同じ形式のとき。`jpeg` は `.jpg` / `.jpeg` / `.jpe` を対象外とする。ただし**余白トリムが有効で削れる余白があるときは変換する** — 切り出しのための再エンコード）
   - 失敗 → `FAIL:理由`（理由は 1 行のみで、決まった日本語から選ぶ。そのままダイアログに出るので、パスやツールの生の出力を混ぜない。生の出力は stderr に出す）
 
-  余白トリムが有効なとき、`Trim` に測らせた矩形を後段のエンコーダに渡す（`cwebp -crop <x> <y> <w> <h>` / `sips -c <h> <w> --cropOffset <y> <x>`）。中間ファイルは作らない。トリムできない事情（`Trim` が無い・読めない形式・余白なし・矩形が不正）はすべて「オプションを付けない」に倒し、変換の失敗には昇格させないので、上の 1 行契約は変わらない。GIF は `gif2webp` に crop が無いため対象外
+  余白トリムが有効なとき、`Trim` に測らせた矩形を後段のエンコーダに渡す（`cwebp -crop <x> <y> <w> <h>` / `sips -c <h> <w> --cropOffset <y> <x>`）。向きの補正が要らないかぎり中間ファイルは作らない。トリムできない事情（`Trim` が無い・読めない形式・余白なし・矩形が不正）はすべて「オプションを付けない」に倒し、変換の失敗には昇格させないので、上の 1 行契約は変わらない。GIF は `gif2webp` に crop が無いため対象外
+
+  WebP と AVIF へ書き出すときは、EXIF の向き（Orientation）を `Trim --orientation` で読み、2〜8 なら `sips -r` / `-f` で画素を回してからエンコーダに渡す（印は書き出しで捨てられるため）。JPEG と PNG では `sips` が印を引き継ぐので回さない。`Trim` が無ければ向きは無視する。**回せなかったら `FAIL`** にする（倒れた画像で元ファイルをゴミ箱へ送らないため）。向きが付いていても、同じ形式の入力は余白を削るとき以外 `SKIP` のまま
 
   出力形式と同じ形式の入力は、削れる余白があるときだけ変換する（切り出しのための再エンコード）。この判定があるため、`Trim` の呼び出しは `SKIP` の判定より**前**に置いてある。**アニメーション WebP は同形式では常に `SKIP`** する（この経路は `sips` で PNG に中間変換するため 1 フレームに潰れ、アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう）
 - `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
 - `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
-- `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールのテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数を見る。アプリは起動しない
+- `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
+- `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールと、向き 1〜8 の画像の変換のテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数を見る。アプリは起動しない
 - `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールと、それに静的にリンクされたライブラリのライセンス。bundle にも入れる
 - `tests/run.sh` — `convert.sh` 層（1 ファイルの変換）と `run.sh` 層（stdout のサマリ契約・作業ディレクトリの契約・並列度）の自動テスト。素の bash で書き、テストフレームワークは使わない。素材も出力も `mktemp -d` した作業ディレクトリの中だけに作り、**利用者の実ファイルには触れない**。素材は 1 枚の PNG（標準の壁紙、無ければ埋め込みの 8x8 PNG）から `sips` で各形式へ派生させる（アニメーション WebP だけは `webpmux` で作る。`brew install webp` に含まれる）。1 件でも失敗すれば非 0 で終了する。`DROPVERT_TEST_KEEP=1` を付けると作業ディレクトリを残す。ケースは層ごとに 2 つの節に分かれている（`case_run_*` が `run.sh` 層）。余白トリムが要るケースは、矩形を返すだけの `Trim` スタブと `convert.sh` / `run.sh` のコピーを 1 つのディレクトリに揃えて呼ぶ（`make_trim_sandbox`）
 
@@ -116,7 +119,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（55 ケース、10 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（60 ケース、15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -180,6 +183,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - 出力形式ごとの変換（`avif` / `jpeg` / `png`）と、`lossless` / `100` / `0` の品質指定
 - 未知の出力形式（`./convert.sh a.png 85 tiff`）→ `FAIL:未知の出力形式`
 - 不正な品質（`abc` / `150` / `0100` / 桁あふれする数）→ 既定の 85 で変換されること
+- 向きの印が付いた画像（iPhone で縦に撮った写真など）→ 表示したときの向きが変換前と同じこと
 - 壊れたファイル（`echo bad > x.png`）→ `FAIL:` を返し、出力の残骸が残らないこと。理由にパスや英語のメッセージが混ざらないこと
 - 拡張子だけの名前（`.png`）→ `.png.webp` になること
 - フォルダ → 削除されないこと
@@ -260,7 +264,11 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **`set -u` の下で空配列を展開しないでください**。macOS の `/bin/bash` は 3.2 で、`arr=()` に対する `"${arr[@]}"` が `unbound variable` になります。`convert.sh` の `sips` オプション配列は必ず 1 要素以上を持たせ、`build.sh` の `swiftc_sdk` は空になりうるので `${arr[@]+"${arr[@]}"}` で展開しています。**`bash -n` では検出できません**（実行して初めて落ちます）。しかもこの環境では `swiftc` が Xcode のライセンス未同意で落ちてフォールバック側（配列に要素がある）を通るため、ライセンス同意済みの環境でしか露見しません。`swiftc` のスタブを PATH の先頭に置いて確かめられます
 - **ビルド後に bundle の中身を書き換えたら必ず再署名してください**。`osacompile` はアプリに ad-hoc 署名を付けます。その後 `Info.plist` や `Resources/` を変更すると署名が壊れ、`codesign --verify` が `invalid Info.plist (plist or signature have been modified)` を返す状態になります。この状態のアプリは macOS から不正扱いされ、**TCC の権限ダイアログが表示されないまま権限が拒否されます**（AppleEvents ならエラー -1743）。`build.sh` は最後に `codesign --force --sign -` を実行して検証まで行います
 - **`sips` は範囲外の `--cropOffset` をエラーにせず黙ってクランプします**。矩形が壊れていても「変換成功」になり、**別の絵になった出力で元ファイルがゴミ箱へ行きます**。`Trim` に元画像の寸法まで返させ、`convert.sh` が範囲内に収まることを確かめてから渡しているのはこのためです。検証を外さないでください
-- **`sips` の `--cropOffset` は「Y X」の順で、左上を原点として扱います**。`sips --help` の `offsetY offsetH` という表記は当てになりません（実測で確認）。`cwebp -crop <x> <y> <w> <h>` も左上原点で、両者の座標系は一致します。EXIF の Orientation は `CGImageSource` / `cwebp` / `sips` のいずれも適用しないため、生ピクセル座標で測った矩形をそのまま渡せます
+- **`sips` の `--cropOffset` は「Y X」の順で、左上を原点として扱います**。`sips --help` の `offsetY offsetH` という表記は当てになりません（実測で確認）。`cwebp -crop <x> <y> <w> <h>` も左上原点で、両者の座標系は一致します。EXIF の Orientation は `CGImageSource` / `cwebp` / `sips` のいずれも適用しないため、生ピクセル座標で測った矩形をそのまま渡せます（`sips` は BMP のように印を持てない形式へ書き出すときだけ適用します）
+- **1 回の `sips` に切り出しと回転を同時に渡さないでください**。切り出す位置がずれます。切り出してから、別の `sips` で回してください
+- **`sips -g orientation` は常に `<nil>` を返します**。向きは `Trim --orientation` で読んでください。`sips -r` は画素を回しても印を消さないので、印を引き継ぐ形式（JPEG / PNG / TIFF）へ書き出すと二重に回って表示されます
+- **途中で切れた画像を `sips -r` に直接渡さないでください**。欠けた部分を灰色で埋めて終了コード 0 を返します。元の画像がゴミ箱へ行ってしまうので、`convert.sh` は回す前に、JPEG / PNG なら `cwebp`、それ以外は回転なしの `sips` に全体を読ませています
+- **向きを直す対象の形式を、確かめずに広げないでください**。RAW などは展開した時点で向きが直っていることがあり、もう一度回すと正常な画像を壊します
 - **HEIC などが通る `sips` の中間変換経路では、切り出しを `cwebp` ではなく前段の `sips` に付けてください**。矩形は元ファイルを測って得たものなので、それを読むツールに渡すのが確実です
 - **`CGContext` は `CGImageAlphaInfo.last`（non-premultiplied）を受け付けません**。エラーを出さずに `nil` を返すだけなので気づきにくいです。`premultipliedLast` を使ってください
 - **ゴミ箱への移動に Finder を使ってはいけません**。`tell application "Finder" to delete` は AppleEvents（自動化）の権限を要求します。ad-hoc 署名のアプリは再ビルドごとに同一性が変わるため権限が定着せず、上記の署名問題とも重なって「ダイアログも出ないのに失敗する」状態になりました。`NSFileManager` の `trashItemAtURL`（`trash.js`）は権限を一切必要とせず、ゴミ箱の「元に戻す」も機能します
