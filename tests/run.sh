@@ -252,14 +252,17 @@ nul_lines() {
 }
 
 # 余白トリムが効く状態を作る。convert.sh は自分と同じディレクトリの Trim を
-# 見るので、コピーと矩形を返すだけのスタブを 1 つのディレクトリに揃える。
+# 見るので、コピーと、矩形と「切れていない」を返すだけのスタブを 1 つのディレクトリに揃える。
 # run.sh も同じ場所に置けば $here/convert.sh がこのコピーを指す。
 make_trim_sandbox() {
 	# <ディレクトリ> — convert.sh (と run.sh) のコピー + Trim スタブを置く
 	mkdir -p "$1"
 	cp "$conv" "$1/convert.sh"
 	cp "$repo/run.sh" "$1/run.sh"
-	printf '#!/bin/sh\necho "10 10 200 100 240 135"\n' >"$1/Trim"
+	cat >"$1/Trim" <<'STUB'
+#!/bin/sh
+[ "$1" = "--inspect" ] && echo "1 OK" || echo "10 10 200 100 240 135"
+STUB
 	chmod +x "$1/Trim"
 	return 0
 }
@@ -505,7 +508,7 @@ make_orientation_sandbox() {
 	make_trim_sandbox "$1"
 	cat >"$1/Trim" <<STUB
 #!/bin/sh
-[ "\$1" = "--orientation" ] && echo "$2" || echo "${3:-NONE}"
+[ "\$1" = "--inspect" ] && echo "$2 OK" || echo "${3:-NONE}"
 STUB
 }
 
@@ -563,6 +566,9 @@ case_orientation_with_trim() {
 
 # 途中で切れた画像を sips -r に直接渡すと、欠けた部分を灰色で埋めて成功を返す。
 # それを成功と数えると、元ファイルがゴミ箱へ行く。
+#
+# 切れた画像は先に Trim の検査が弾くが、検査は構造しか見ない。スタブに「切れて
+# いない」と答えさせ、検査を通り抜けた破損を後段が弾くことを見る。
 case_orientation_truncated_input() {
 	local f n
 	mkdir -p "$case_dir/in"
@@ -600,18 +606,61 @@ STUB
 	assert_dir_exactly "$case_dir" base.png bin stub tmp
 }
 
-# 向きを読めない・想定外の値でも、変換は従来どおり成功すること
-case_orientation_unknown() {
-	local value want
+# 向きの印が無い画像は、Trim が無いときと同じ出力になること
+case_orientation_none() {
+	local want
 	setup base.png
 	"$conv" "$case_dir/base.png" 85 >/dev/null
 	want=$(md5 -q "$case_dir/base.webp")
-	for value in 1 "" 0 9 66 "FAIL:x" "10 10 200 100 240 135"; do
-		make_orientation_sandbox "$case_dir/bin" "$value"
-		rm -f "$case_dir/base.webp"
-		assert_eq "$case_dir/base.webp" "$("$case_dir/bin/convert.sh" "$case_dir/base.png" 85)" "[$value] の出力パス"
-		assert_eq "$want" "$(md5 -q "$case_dir/base.webp")" "[$value] の出力"
+	rm -f "$case_dir/base.webp"
+	make_orientation_sandbox "$case_dir/bin" 1
+	assert_eq "$case_dir/base.webp" "$("$case_dir/bin/convert.sh" "$case_dir/base.png" 85)" "出力パス"
+	assert_eq "$want" "$(md5 -q "$case_dir/base.webp")" "出力"
+}
+
+# 途中で切れていると分かった画像と、検査の答えが想定外だった画像は変換しない。
+# 判定そのものは bundle.sh が実物の Trim で見る。素材は切れていないので、答えを
+# 無視すると変換に成功してしまい、ここで分かる。
+make_inspect_sandbox() {
+	# <ディレクトリ> <--inspect の答え> [終了コード]
+	make_trim_sandbox "$1"
+	cat >"$1/Trim" <<STUB
+#!/bin/sh
+if [ "\$1" = "--inspect" ]; then echo "$2"; exit ${3:-0}; fi
+echo "10 10 200 100 240 135"
+STUB
+}
+
+case_input_truncated() {
+	local answer fmt bin="$case_dir/bin"
+	mkdir -p "$case_dir/in"
+	cp "$assets/base.tiff" "$assets/base.png" "$case_dir/in/"
+	for answer in "1 TRUNCATED" "6 TRUNCATED"; do
+		make_inspect_sandbox "$bin" "$answer"
+		for fmt in webp avif jpeg png; do
+			assert_eq "FAIL:画像が途中で切れている" \
+				"$("$bin/convert.sh" "$case_dir/in/base.tiff" 85 "$fmt")" "[$answer] $fmt"
+		done
+		# 同じ形式は、切り出しで再エンコードするときだけ失敗になる
+		assert_eq "FAIL:画像が途中で切れている" \
+			"$("$bin/convert.sh" "$case_dir/in/base.png" 85 png 1)" "[$answer] 余白ありの png→png"
+		assert_eq "SKIP" "$("$bin/convert.sh" "$case_dir/in/base.png" 85 png)" "[$answer] png→png"
 	done
+	assert_dir_exactly "$case_dir/in" base.png base.tiff
+}
+
+case_input_inspection_unexpected() {
+	local answer bin="$case_dir/bin"
+	setup base.png
+	for answer in "" "1" "0 OK" "9 OK" "66 OK" "1 OK x" "FAIL:x" "10 10 200 100 240 135"; do
+		make_inspect_sandbox "$bin" "$answer"
+		assert_eq "FAIL:元の画像を確かめられない" \
+			"$("$bin/convert.sh" "$case_dir/base.png" 85 jpeg)" "[$answer]"
+	done
+	make_inspect_sandbox "$bin" "1 OK" 1
+	assert_eq "FAIL:元の画像を確かめられない" \
+		"$("$bin/convert.sh" "$case_dir/base.png" 85 jpeg)" "異常終了"
+	assert_dir_exactly "$case_dir" base.png bin
 }
 
 case_unknown_format() {
@@ -1470,7 +1519,9 @@ cases=(
 	case_orientation_with_trim
 	case_orientation_truncated_input
 	case_orientation_failure
-	case_orientation_unknown
+	case_orientation_none
+	case_input_truncated
+	case_input_inspection_unexpected
 	case_unknown_format
 	case_bad_arguments
 	case_folder_is_rejected

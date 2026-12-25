@@ -71,6 +71,14 @@ done
 # フレームは ANMF チャンクの数で数える (webpmux は同梱していない)
 check "2" "$(LC_ALL=C grep -ao ANMF "$work/a_gif.webp" | wc -l | tr -d ' ')" "動く GIF のフレーム数"
 
+# Trim --inspect の答えから、向きだけを返す
+orient() {
+	# <画像>
+	local answer
+	answer=$("$res/Trim" --inspect "$1")
+	printf '%s' "${answer%% *}"
+}
+
 # 向きの印が付いた画像。印を読む Trim はビルドした物にしか無いので、ここで確かめる。
 make_quad "$work/quad.png"
 sips -s format jpeg "$work/quad.png" --out "$work/quad.jpg" >/dev/null 2>&1
@@ -78,20 +86,118 @@ check "RGBY" "$(corners "$work/quad.jpg")" "(前提) 向きを調べる素材"
 for n in 1 2 3 4 5 6 7 8; do
 	tag_jpeg "$work/quad.jpg" "$n" "$work/o$n.jpg"
 	sips -s format heic "$work/o$n.jpg" --out "$work/h$n.heic" >/dev/null 2>&1
-	check "$n $n" "$("$res/Trim" --orientation "$work/o$n.jpg") $("$res/Trim" --orientation "$work/h$n.heic")" \
+	check "$n $n" "$(orient "$work/o$n.jpg") $(orient "$work/h$n.heic")" \
 		"(前提) 向き $n の素材"
 	for f in "o$n.jpg" "h$n.heic"; do
 		for fmt in webp avif; do
 			out=$("$res/convert.sh" "$work/$f" 85 "$fmt")
 			# 印が残っていると、表示のときにもう一度回ってしまう
-			check "$(expected_corners "$n") 1" "$(corners "$out") $("$res/Trim" --orientation "$out")" \
+			check "$(expected_corners "$n") 1" "$(corners "$out") $(orient "$out")" \
 				"向き $n の ${f#*.} を $fmt へ変換"
 		done
 	done
 	# JPEG と PNG では印が引き継がれ、それで正しく表示される
 	out=$("$res/convert.sh" "$work/o$n.jpg" 85 png)
-	check "$(expected_corners "$n") $n" "$(corners "$out") $("$res/Trim" --orientation "$out")" "向き $n の jpg を png へ変換"
+	check "$(expected_corners "$n") $n" "$(corners "$out") $(orient "$out")" "向き $n の jpg を png へ変換"
 done
+
+# 途中で切れた画像。欠けた部分が埋まった出力を成功と数えると、元ファイルがゴミ箱へ
+# 行く。どの出力形式でも、余白の削除や向きの補正が付いても、変換しないこと。
+cutdir="$work/cut"
+mkdir -p "$cutdir"
+# 周囲に白い余白を付けて、余白の削除が働く素材にする
+sips -s format png -p 200 280 --padColor FFFFFF "$work/quad.png" --out "$work/cut.png" >/dev/null 2>&1
+sips -s format jpeg "$work/cut.png" --out "$work/cut.jpg" >/dev/null 2>&1
+tag_jpeg "$work/cut.jpg" 6 "$work/cut6.jpg"
+sips -s format heic "$work/cut.png" --out "$work/cut.heic" >/dev/null 2>&1
+sips -s format avif "$work/cut.png" --out "$work/cut.avif" >/dev/null 2>&1
+check "20 20 240 160 280 200" "$("$res/Trim" "$work/cut.png")" "(前提) 余白のある素材"
+
+# 画素を持つ箱 (mdat) の直前の位置。箱の見出しは、長さ 4 バイトと種別 4 バイト。
+before_mdat() {
+	# <HEIC / AVIF>
+	local at
+	at=$(LC_ALL=C grep -abo mdat "$1" | head -1)
+	printf '%s' $((${at%%:*} - 4))
+}
+
+# 1 件の素材を切って、全部の出力形式へ変換する
+check_cut() {
+	# <素材> <残すバイト数> <付ける名前> <説明>
+	local fmt trim got="" want=""
+	head -c "$2" "$work/$1" >"$cutdir/$3"
+	for fmt in webp avif jpeg png; do
+		for trim in 0 1; do
+			case "$fmt:${3##*.}" in
+			# 同じ形式は、余白を削らなければ変換の対象外
+			avif:avif | jpeg:jpg | png:png) [ "$trim" = "0" ] && continue ;;
+			esac
+			out=$("$res/convert.sh" "$cutdir/$3" 85 "$fmt" "$trim")
+			# 余白を測れないほど欠けた同じ形式の画像は、対象外のままでよい
+			case "$fmt:${3##*.}:$out" in
+			avif:avif:SKIP | jpeg:jpg:SKIP | png:png:SKIP) continue ;;
+			esac
+			got="$got$fmt$trim=$out "
+			want="$want$fmt$trim=FAIL:画像が途中で切れている "
+		done
+	done
+	check "$want" "$got" "$4"
+	check "$3" "$(ls "$cutdir")" "$4 (元ファイルだけが残る)"
+	rm -f "${cutdir:?}"/*
+}
+for f in cut.jpg cut6.jpg cut.png cut.heic cut.avif; do
+	check "OK" "$("$res/Trim" --inspect "$work/$f" | cut -d' ' -f2)" "切れていない $f"
+	size=$(stat -f %z "$work/$f")
+	check_cut "$f" $((size / 2)) "$f" "半分で切れた $f"
+	check_cut "$f" $((size * 99 / 100)) "$f" "99% で切れた $f"
+	check_cut "$f" $((size - 1)) "$f" "最後の 1 バイトが無い $f"
+done
+for f in cut.heic cut.avif; do
+	# 残った箱はどれもファイルに収まるので、長さだけを見ていると気づけない
+	check_cut "$f" "$(before_mdat "$work/$f")" "$f" "画素の直前で切れた $f"
+done
+check_cut cut.jpg $(($(stat -f %z "$work/cut.jpg") / 2)) renamed.heic "拡張子が違う、切れた JPEG"
+# 余白を削る同じ形式への変換が、上で SKIP として素通りしていないこと
+head -c $(($(stat -f %z "$work/cut.png") - 1)) "$work/cut.png" >"$cutdir/cut.png"
+check "FAIL:画像が途中で切れている" "$("$res/convert.sh" "$cutdir/cut.png" 85 png 1)" "切れた png→png (余白あり)"
+
+# 読めないファイルは「切れている」にせず、今までどおりの理由を返す
+echo bad >"$cutdir/bad.png"
+: >"$cutdir/empty.png"
+cp "$work/cut.png" "$cutdir/locked.png"
+chmod 000 "$cutdir/locked.png"
+for f in bad empty; do
+	check "FAIL:画像として読み込めない（壊れているか、対応していない形式）" \
+		"$("$res/convert.sh" "$cutdir/$f.png" 85 avif 2>/dev/null)" "$f.png の理由"
+done
+check "FAIL:読み取り権限なし" "$("$res/convert.sh" "$cutdir/locked.png" 85 avif 2>/dev/null)" "読み取れないファイルの理由"
+
+# 構造をたどる規則。画像として読める必要はないので、最小のバイト列を並べる。
+inspect_bytes() {
+	# <期待> <説明> <printf の書式...>
+	local want=$1 label=$2
+	shift 2
+	# shellcheck disable=SC2059
+	printf "$@" >"$work/bytes"
+	check "1 $want" "$("$res/Trim" --inspect "$work/bytes")" "構造: $label"
+}
+# サムネイル入りの Exif、2 回のスキャン、圧縮データの中の FF 00 と FF D0
+jpeg='\377\330\377\341\0\6\377\330\377\331\377\332\0\2ab\377\0c\377\320d\377\332\0\2ef'
+inspect_bytes OK "JPEG" "$jpeg\377\331"
+inspect_bytes TRUNCATED "終わりの印が無い JPEG (サムネイルの印と取り違えない)" "$jpeg"
+inspect_bytes OK "詰め物のある JPEG" '\377\330\377\377\377\332\0\2ab\377\377\331'
+inspect_bytes OK "後ろに切れた別の画像が続く JPEG" "$jpeg\377\331$jpeg"
+png='\211PNG\r\n\032\n\0\0\0\2IDATab0000'
+inspect_bytes OK "後ろに余分なデータがある PNG" "$png"'\0\0\0\0IEND0000xyz'
+inspect_bytes TRUNCATED "チャンクの境目で切れた PNG" "$png"
+heic='\0\0\0\14ftypheic\0\0\0\10meta'
+inspect_bytes OK "HEIC" "$heic"'\0\0\0\12mdatab'
+inspect_bytes OK "長さが 64 ビットの HEIC" "$heic"'\0\0\0\1mdat\0\0\0\0\0\0\0\22ab'
+inspect_bytes TRUNCATED "長さが 64 ビットの、切れた HEIC" "$heic"'\0\0\0\1mdat\0\0\0\0\0\0\0\22a'
+inspect_bytes OK "長さが終端までの HEIC" "$heic"'\0\0\0\0mdatab'
+inspect_bytes OK "後ろに半端なデータがある HEIC" "$heic"'\0\0\0\12mdatabxyz'
+inspect_bytes OK "後ろに収まらない箱がある HEIC" "$heic"'\0\0\0\12mdatab\0\0\1\0free'
+inspect_bytes TRUNCATED "2 個目の画素の箱が切れた HEIC" "$heic"'\0\0\0\12mdatab\0\0\1\0mdat'
 
 if [ "$fail" -ne 0 ]; then
 	echo "bundle: 失敗があります" >&2
