@@ -56,12 +56,12 @@ check "$(head -n 1 "$here/VERSION" | tr -d '[:space:]')" \
 	"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" \
 	"アプリの版"
 
-# 必要環境 (README.md) の macOS 15 で動くこと。minos はビルドした macOS で決まる
+# 必要環境 (README.md) の macOS 15 で作られていること。minos はビルドした macOS で決まる
 res="$app/Contents/Resources"
 for f in "$app/Contents/MacOS/droplet" "$res/Prefs" "$res/Trim" "$res/webp/cwebp" "$res/webp/gif2webp"; do
 	minos=$(otool -arch arm64 -l "$f" | awk '$1 == "minos" { print $2; exit }')
 	major=${minos%%.*}
-	check "1" "$([ -n "$major" ] && [ "$major" -le 15 ] && echo 1)" "${f##*/} は macOS 15 で動く (minos $minos)"
+	check "1" "$([ -n "$major" ] && [ "$major" -le 15 ] && echo 1)" "${f##*/} は macOS 15 以前に対応 (minos $minos)"
 done
 
 # アプリを許可しないまま中のツールを直接動かすと、警告が出て止まりうる。

@@ -115,8 +115,8 @@ jobs:
       - name: Homebrew cask
         run: ./tests/cask.sh
 
-      # 配る zip は、上で検査したこのアプリから作る。macos-15 で作るのは、swiftc が
-      # ビルドした macOS を最低の版にするため (新しい方で作ると macOS 15 で動かない)。
+      # 配る zip は、上で検査したこのアプリから作る。macos-15 で作るのは、対応する
+      # 最も古い macOS に合わせるため (.claude/rules/build.md「ビルド環境と配布」)。
       # .app のまま渡すと実行権限が落ちるので、固めてから渡す。
       - name: 配布用の zip を作る
         if: matrix.os == 'macos-15'

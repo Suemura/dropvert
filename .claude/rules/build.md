@@ -65,7 +65,7 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 - **Homebrew の `cwebp` を同梱しないでください**。libpng などの dylib に `/opt/homebrew` の絶対パスで依存しているうえ、`minos` がビルドした macOS と同じ版になるため、他の Mac では起動しません
 - **Xcode のライセンスに同意していない環境では `/usr/bin/swiftc` も `xcrun` も落ちます**（`You have not agreed to the Xcode license agreements`）。Command Line Tools の `swiftc` は使えますが、`xcrun` 経由で SDK を解決できないため `-sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` を明示する必要があります。`build.sh` はこの順で自動的にフォールバックします
 - **macOS 26 では、ビルドしただけのアプリは「このアプリケーションで開く」に出ません**。アプリを一度開くと LaunchServices に登録されて出ます（GitHub Actions で実測。`/Applications` へコピーしただけでも出ず、macOS 15 ではビルド直後から出ました）
-- **配る zip は macOS 15 で作ってください**。`swiftc` はビルドした macOS を `minos` にするので、新しい macOS で作ると `Prefs` と `Trim` が macOS 15 で起動しません
+- **配る zip は macOS 15 で作ってください**。`swiftc` も `osacompile` も、ビルドした macOS を `minos`（対応する最も古い macOS）にします。`minos` が新しくても起動は止められず、macOS 26 で作ったアプリは macOS 15.8 でも変換できましたが（実測）、新しい macOS にしか無い機能に依存しても気づけません。`droplet` の `minos` は 15.8 のように細かい版まで付くので、`tests/zip.sh` は 15 以下かどうかだけを見ています
 - **ダウンロードしたアプリは初回に止められますが、「壊れている」にはなりません**（macOS 15 と 26 で実測）。検疫属性は zip から中のファイルすべてに写りますが、アプリ本体が許可されれば、同梱の `cwebp` / `Trim` / `Prefs` は属性が残ったままでも動きます。これは署名が正しいときの結果です。固める前と展開した後の両方で `codesign --verify` を通してください
 - **GitHub の tarball は「`dropvert-<版>/`」のフォルダに包まれていて、Homebrew はそれを剥がしません**。cask から `build.sh` を直下のパスで呼ぶと見つからずに失敗します。タグ名の `v` はフォルダ名に付きません
 - **cask の書き方は Homebrew の版上げで変わります**。`preflight do` と `url` の `verified:` は非推奨になり、`--no-quarantine` は無くなりました。リリース前に最新の Homebrew で `./tests/cask.sh` を通してください

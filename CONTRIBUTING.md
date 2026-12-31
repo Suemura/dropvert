@@ -195,7 +195,7 @@ git tag v0.2.0 && git push origin v0.2.0
 - コードの修正が要るなら、修正を `main` にマージしてから、タグを消して打ち直します（`git push --delete origin v0.2.0 && git tag -d v0.2.0`）
 - 公開したあとはタグを動かさず、版を上げて出し直します。cask の `sha256` が合わなくなるためです
 
-`Dropvert.zip` は macOS 15 のランナーで作ります。Swift のバイナリはビルドした macOS より古い環境で動かないためです。Apple Developer Program の証明書による署名と公証（notarization）は付けていないので、ダウンロードした利用者は初回に「システム設定」で許可する必要があります（手順は README.md）。Homebrew cask は利用者の手元でビルドするため、この許可が要りません。
+`Dropvert.zip` は macOS 15 のランナーで作ります。対応する最も古い macOS に合わせ、新しい macOS にしか無い機能への依存を避けるためです。Apple Developer Program の証明書による署名と公証（notarization）は付けていないので、ダウンロードした利用者は初回に「システム設定」で許可する必要があります（手順は README.md）。Homebrew cask は利用者の手元でビルドするため、この許可が要りません。
 
 雛形を実際にインストールできるかは、次のコマンドで確認できます（コミット済みの内容を使い、一時ディレクトリへ入れてから消します。CI でも実行します）。
 
