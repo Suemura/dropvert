@@ -385,7 +385,13 @@ case_heic_to_webp() {
 
 case_output_avif() {
 	setup base.png
-	out=$("$conv" "$case_dir/base.png" 85 avif)
+	out=$("$conv" "$case_dir/base.png" 85 avif 2>/dev/null)
+	if [ -z "$avif_out" ]; then
+		# 書き出せない macOS では失敗にして、元ファイルだけを残すこと
+		assert_eq "$reason_other" "$out" "書き出せないときの理由"
+		assert_dir_exactly "$case_dir" base.png
+		return
+	fi
 	assert_eq "$case_dir/base.avif" "$out" "出力パス"
 	assert_image "$case_dir/base.avif" avif
 	assert_dir_exactly "$case_dir" base.png base.avif
@@ -431,7 +437,7 @@ case_quality_extremes() {
 	# 品質ごとにサブディレクトリを作って撒くので、case_dir 直下には何も置かない
 	local q fmt out
 	# webp と avif は拡張子が形式名と同じなので、そのまま使える。
-	for fmt in webp avif; do
+	for fmt in webp $avif_out; do
 		for q in lossless 100 0; do
 			mkdir -p "$case_dir/$fmt-$q"
 			cp "$assets/base.png" "$case_dir/$fmt-$q/base.png"
@@ -460,7 +466,8 @@ case_quality_invalid() {
 		rm -rf "$case_dir/q"
 	done
 	# AVIF は 100 を 99 に丸めている。先頭ゼロがその丸めをすり抜けないこと。
-	assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
+	[ -z "$avif_out" ] ||
+		assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
 	# 正しい値まで 85 に落としていないこと
 	for q in 0 9 10 99 100 lossless; do
 		rm -f "$case_dir/base.webp"
@@ -541,6 +548,7 @@ case_orientation_is_applied() {
 		# shellcheck disable=SC2086
 		set -- $row
 		n=$1 f=$2 fmt=$3
+		[ "$fmt" = "avif" ] && [ -z "$avif_out" ] && continue
 		make_orientation_sandbox "$case_dir/bin" "$n"
 		# 5〜8 は縦横が入れ替わる
 		if [ "$n" -ge 5 ]; then size="160 240"; else size="240 160"; fi
@@ -567,7 +575,7 @@ case_orientation_with_trim() {
 	cwebp -quiet -lossless "$case_dir/in/a.png" -o "$case_dir/in/c.webp"
 	make_orientation_sandbox "$case_dir/bin" 6 "5 5 90 50 240 160"
 	for f in a.png b.tiff c.webp; do
-		for fmt in webp avif; do
+		for fmt in webp $avif_out; do
 			out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 1 2>/dev/null)
 			assert_eq "RRRR" "$(corners "$out")" "${f}→$fmt"
 			assert_eq "50 90" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
@@ -675,7 +683,7 @@ case_multiple_images_are_kept() {
 	mkdir -p "$in"
 	cp "$assets/base.tiff" "$assets/base.gif" "$assets/base.png" "$in/"
 	make_inspect_sandbox "$bin" "1 MULTIPLE"
-	for fmt in webp avif jpeg png; do
+	for fmt in webp $avif_out jpeg png; do
 		ext=$fmt
 		[ "$fmt" = "jpeg" ] && ext=jpg
 		out=$("$bin/convert.sh" "$in/base.tiff" 85 "$fmt")
@@ -961,13 +969,13 @@ case_larger_output_is_discarded() {
 	assert_eq "$in/a.webp" "$("$conv" "$in/a.gif" 85)" "同じ大きさ"
 
 	cwebp -quiet -q 0 "$assets/raw/base.png" -o "$in/c.webp"
-	assert_eq "LARGER" "$("$conv" "$in/c.webp" 100 avif)" "webp→avif"
+	[ -z "$avif_out" ] || assert_eq "LARGER" "$("$conv" "$in/c.webp" 100 avif)" "webp→avif"
 
 	# 1 枚になる画像でも、大きくなるなら出力を残さない
 	make_inspect_sandbox "$case_dir/bin" "1 MULTIPLE"
-	cp "$in/c.webp" "$in/d.webp"
-	assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/d.webp" 100 avif)" "複数の画像"
-	assert_dir_exactly "$in" a.gif a.webp c.webp d.webp
+	sips -s format jpeg -s formatOptions 0 "$assets/raw/base.png" --out "$in/d.jpg" >/dev/null 2>&1
+	assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/d.jpg" lossless)" "複数の画像"
+	assert_dir_exactly "$in" a.gif a.webp c.webp d.jpg
 }
 
 # 縮小だけが目的とは言えない変換は、大きくなっても捨てないこと
@@ -1027,7 +1035,7 @@ STUB
 		"$("$bin/convert.sh" "$case_dir/in/base.png" 85 jpeg)" "異常終了"
 	assert_dir_exactly "$case_dir/in" base.png base.tiff
 	# 透過を保てる形式では調べない
-	for fmt in webp avif png; do
+	for fmt in webp $avif_out png; do
 		assert_prefix "$case_dir/in/base" "$("$bin/convert.sh" "$case_dir/in/base.tiff" 85 "$fmt")" "tiff→$fmt"
 	done
 }
@@ -1039,7 +1047,7 @@ case_modification_time_is_kept() {
 	touch -t 202001020304.05 "$case_dir/base.tiff"
 	want=$(stat -f %m "$case_dir/base.tiff")
 	make_inspect_sandbox "$case_dir/bin" "1 MULTIPLE"
-	for fmt in webp avif jpeg png; do
+	for fmt in webp $avif_out jpeg png; do
 		out=$("$conv" "$case_dir/base.tiff" 85 "$fmt")
 		assert_eq "$want" "$(stat -f %m "$out")" "$fmt"
 		out=$("$case_dir/bin/convert.sh" "$case_dir/base.tiff" 85 "$fmt")
@@ -1340,6 +1348,74 @@ OSA
 536.9 MB → 5.0 GB（831.3%増加）
 5.0 GB → 700.0 GB（13900%増加）
 100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
+}
+
+# 設定の読み出し。Dropvert.applescript の loadSettings を直接呼ぶ。
+# 保存先はケースのディレクトリに作る plist へ差し替え、利用者の設定は読み書きしない
+# (defaults はドメイン名の代わりに plist の絶対パスを受け取れる)。
+case_applescript_load_settings() {
+	local got n=0 row key val i
+	local -a vals
+	local keys=(quality format originalAction trimPadding)
+	# 1 行が 1 件。左から quality / format / originalAction / trimPadding で、- は未設定。
+	local rows=(
+		"- - - -"
+		"70 avif keep on"
+		"0 jpeg trash off"
+		"100 png keep on"
+		"lossless webp keep on"
+		"LOSSLESS webp keep on"
+		"999 bogus nonsense yes"
+		"-1 tiff delete 1"
+		"85.5 avif keep on"
+		"101 avif keep on"
+		"０ avif keep on"
+		"070 avif keep on"
+		"abc - keep -"
+	)
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	for row in "${rows[@]}"; do
+		n=$((n + 1))
+		read -r -a vals <<<"$row"
+		for i in 0 1 2 3; do
+			key=${keys[$i]}
+			val=${vals[$i]}
+			[ "$val" = "-" ] && continue
+			defaults write "$case_dir/prefs$n.plist" "$key" -string "$val"
+		done
+	done
+	# $( ) の中に置かないこと。bash 3.2 は $( ) の中のヒアドキュメントの ' も数えるため、
+	# d's のような書き方が奇数個あると構文エラーになる。
+	osascript - "$case_dir/d.scpt" "$case_dir/prefs" "$n" >"$case_dir/got.txt" <<'OSA'
+on run argv
+	set d to load script POSIX file (item 1 of argv)
+	set r to {}
+	repeat with i from 1 to (item 3 of argv) as integer
+		set d's prefsDomain to (item 2 of argv) & i & ".plist"
+		set s to d's loadSettings()
+		set end of r to (quality of s) & " " & (fmt of s) & " " & (orig of s) & " " & (trim of s)
+	end repeat
+	set AppleScript's text item delimiters to linefeed
+	return r as text
+end run
+OSA
+	got=$(cat "$case_dir/got.txt")
+	assert_eq "85 webp trash off
+70 avif keep on
+0 jpeg trash off
+100 png keep on
+lossless webp keep on
+lossless webp keep on
+85 webp trash off
+85 webp trash off
+85 avif keep on
+85 avif keep on
+85 avif keep on
+85 avif keep on
+85 webp keep off" "$got" "読み出した設定 (不正な値と未設定は既定値)"
+	# 読むだけで書き戻さないこと。設定を触っていない利用者の plist を作らないため。
+	[ ! -e "$case_dir/prefs1.plist" ] || bad "未設定なのに plist が作られている"
+	assert_eq "999" "$(defaults read "$case_dir/prefs7.plist" quality)" "不正な値を書き換えない"
 }
 
 # 成功が 0 件なら LIST 行そのものが出ないこと
@@ -1845,6 +1921,7 @@ cases=(
 	case_run_kept_not_in_list
 	case_run_larger_not_in_list
 	case_applescript_size_text
+	case_applescript_load_settings
 	case_run_no_success_no_list
 	case_run_workdir_contract
 	case_run_exit_is_always_created

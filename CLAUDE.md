@@ -79,7 +79,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 
 書くのは `Prefs.swift` だけ、読むのは `Dropvert.applescript` の `loadSettings` だけです。読み出しは毎回検証し、未設定・不正値なら既定値に落とします（**書き戻さない**。設定を触っていない利用者の plist を作らないため）。手で `defaults write` された値や古いバージョンが書いた値から身を守る役目もあるので、`Prefs` 側で検証しているからといって省かないでください。
 
-ドメイン名は `Dropvert.applescript` の `property prefsDomain`、`Prefs.swift` の `Pref.domain`、`build.sh` の `bundle_id` の **3 箇所に書いてあり、一致していないと設定が黙って無視されます**。値の語彙（`trash` / `keep` など）も両側で一致させてください。チェックボックスが off のときも `"keep"` を明示的に書きます（キーを消すと読み手が既定の `"trash"` に落ち、チェックを外したのに元ファイルがゴミ箱へ行きます）。
+ドメイン名は `Dropvert.applescript` の `property prefsDomain`、`Prefs.swift` の `Pref.domain`、`build.sh` の `bundle_id` の **3 箇所に書いてあり、一致していないと設定が黙って無視されます**（一致は `lint.sh` が調べます）。値の語彙（`trash` / `keep` など）も両側で一致させてください。チェックボックスが off のときも `"keep"` を明示的に書きます（キーを消すと読み手が既定の `"trash"` に落ち、チェックを外したのに元ファイルがゴミ箱へ行きます）。
 
 形式ごとの品質の扱い（`sips` の実測に基づく）:
 
@@ -122,6 +122,8 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 
 droplet は、同梱の 2 つを起動できることを確かめてから、その場所を PATH の先頭に足します（`bundledToolDir`）。起動できなければ Homebrew などで入れたものを使います。アプリのパスに `:` が入っている場合（Finder で名前に `/` を含むフォルダの下）も、PATH に書けないため同梱版は使えません。`cwebp` の存在確認も `convert.sh` の変換も同じ PATH を見るので、参照先は必ず揃います。`convert.sh` は同梱版を意識しません（単体で呼ぶと、手元の PATH にあるものを使います）。
 
+新しい正式版が出ると、`.github/workflows/libwebp.yml` が週に 1 回の確認で Issue を作ります。版の更新は自動では行いません。
+
 版を上げる手順:
 
 1. [配布元](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/index.html)の `libwebp-<版>-mac-arm64.tar.gz` を取得し、`shasum -a 256` の値と版を `build.sh` に書く
@@ -131,7 +133,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（70 ケース、15 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -284,7 +286,8 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 ## 注意点
 
-- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に AVIF / JPEG / PNG は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
+- **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に JPEG / PNG と、macOS 26 以降の AVIF は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
+- **macOS 15 の `sips` は AVIF を書き出せません**（読み込みのみ。CI の macOS 15.8 で、Apple シリコンと Intel の両方で実測）。`sips --formats` の `public.avif` に `Writable` が付かず、品質や大きさによらず `Error 13` になります。macOS 26 では書き出せます。この環境で AVIF を選ぶと全件が `FAIL` になり、元ファイルは残ります。テストは `tests/quad.sh` の `avif_out` で期待値を切り替えています
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
 - **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。入力の切れは `Trim --inspect` が調べます。出力のうちこの 3 形式は、エンコーダの終了コードと一時ファイル経由の `cp` の終了コードが頼りなので、どちらも外さないでください
 - **エンコーダの出力を予約済みの出力ファイルへ直接書かせないでください**（`sips` も `cwebp` / `gif2webp` も）。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `cp` しています

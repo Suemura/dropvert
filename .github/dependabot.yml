@@ -1,0 +1,13 @@
+# GitHub Actions の新版を週に 1 回確認し、あれば PR を作る。
+# SHA で固定した行は、SHA と後ろの版のコメントが一緒に更新される。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: chore

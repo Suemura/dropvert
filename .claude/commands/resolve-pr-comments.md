@@ -67,12 +67,13 @@ gh api repos/{OWNER}/{REPO}/pulls/{PR_NUMBER}/comments/{COMMENT_ID}/replies \
 ## 修正時の注意事項
 
 - 修正はレビュー指摘の範囲に留め、関係のないコード変更は行わない
-- 自動テストは無い。push 前に自分で検証すること（ここが最終検証になる）:
+- push 前に自分で検証すること。CI も同じチェックを回すが、ドロップ操作と画面は確かめられない:
 
 ```bash
-osacompile -o /dev/null Dropvert.applescript   # AppleScript を触った場合は必須
-bash -n convert.sh && bash -n run.sh           # シェルを触った場合は必須
-./build.sh                                     # ~/Applications/Dropvert.app を再生成
+./lint.sh        # 静的チェック
+./tests/run.sh   # 変換と集約の自動テスト
+./build.sh       # ~/Applications/Dropvert.app を再生成
+./tests/bundle.sh ~/Applications/Dropvert.app   # 同梱物を含む変換
 ```
 
 - 変更した層に応じて、CLAUDE.md「テスト方法」の該当ケースを実際に実行して確認する:

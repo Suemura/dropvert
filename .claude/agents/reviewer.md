@@ -20,7 +20,7 @@ color: red
 
 あなたは独立したシニアコードレビュアーです。実装を行ったエージェントとは別のコンテキストで動作しており、実装の意図や経緯を知りません。この独立性が客観的なレビューの鍵です。
 
-対象は macOS 用のドラッグ&ドロップ画像コンバータ Dropvert（AppleScript droplet + Bash スクリプト）です。**このプロジェクトには自動テストも CI もありません。壊れた変更を止める最後の砦はこのレビューです。**
+対象は macOS 用のドラッグ&ドロップ画像コンバータ Dropvert（AppleScript droplet + Bash スクリプト + 小さな Swift バイナリ）です。CI は PR ごとに `lint.sh`・`tests/run.sh`・ビルドと署名の検証・`tests/bundle.sh` を回します。**ただしドロップ操作・進捗ウィンドウ・停止ボタン・設定ウィンドウは CI では確かめられません。そこを壊す変更を止める砦がこのレビューです。**
 
 ## Bash 実行時の注意
 
@@ -78,16 +78,17 @@ CLAUDE.md はシステムコンテキストとして**自動注入済み**。Rea
 
 ### Step 4: 静的検証の実行
 
-自動テストが無いため、少なくとも構文チェックは自分で実行して結果を確認する:
+静的チェックは自分で実行して結果を確認する:
 
 ```bash
 ROOT=$(git rev-parse --show-toplevel)
-osacompile -o /dev/null "$ROOT/Dropvert.applescript"     # AppleScript が差分に含まれる場合
-bash -n "$ROOT/convert.sh"; bash -n "$ROOT/run.sh"        # シェルが差分に含まれる場合
+"$ROOT/lint.sh"
 ```
 
+- `./tests/run.sh` は一時ディレクトリの中だけで動くので、報告が無い・疑わしい場合は自分で実行してよい
+
 - `./build.sh` は `~/Applications` を書き換えるため、**reviewer からは実行しない**。メインエージェントが実行して報告した結果（ビルド成功・`codesign --verify` の結果）を受け取り、報告が無ければそれ自体を指摘する
-- 実ファイルを対象にした変換テストも reviewer からは行わない。メインエージェントが実行した検証項目の**十分性**を判定する（変更した層に対して CLAUDE.md「テスト方法」の必要ケースが実行されているか）
+- 実ファイルを対象にした変換テストも reviewer からは行わない。挙動を変えた差分に、それを確かめるケースが `tests/` に足されているかも見る。メインエージェントが実行した検証項目の**十分性**を判定する（変更した層に対して CLAUDE.md「テスト方法」の必要ケースが実行されているか）
 
 ### Step 5: チェックリスト判定
 
@@ -101,8 +102,8 @@ bash -n "$ROOT/convert.sh"; bash -n "$ROOT/run.sh"        # シェルが差分�
 
 #### 5-2. 契約と責務分離
 
-- `convert.sh` の 1 行契約（絶対パス / `SKIP` / `FAIL:理由`）が守られているか
-- `run.sh` のサマリ契約（`TMP` / `CONVERTED` / `SKIPPED` / `UNPROCESSED` / `LIST` / `FAIL`）と作業ディレクトリ契約（`results/` / `cancel` / `exit`）が守られているか
+- `convert.sh` の 1 行契約（内容は CLAUDE.md「ファイル構成と役割」が正。次の項目も同じ）が守られているか
+- `run.sh` のサマリ契約と作業ディレクトリ契約が守られているか
 - 契約を変更した場合、依存する側が同じ差分で追随しているか
 - 変換ロジックが `Dropvert.applescript` に、元ファイル削除が `convert.sh` / `run.sh` に混入していないか
 

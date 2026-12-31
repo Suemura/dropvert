@@ -19,7 +19,7 @@ macOS 用の、極めてシンプルな画像コンバータ。
 
 ## 必要環境
 
-- Apple シリコンの Mac と macOS 15 以降
+- Apple シリコンの Mac と macOS 15 以降（AVIF への変換は macOS 26 以降。macOS 15 では AVIF を書き出せず、変換に失敗して元ファイルが残ります）
 
 WebP への変換に使うツール（[libwebp](https://developers.google.com/speed/webp/download) の `cwebp` / `gif2webp`）はアプリに同梱しているので、別途インストールする必要はありません。AVIF / JPEG / PNG への変換は macOS 標準の `sips` だけで動きます。
 
@@ -231,7 +231,7 @@ brew install shellcheck shfmt
 ./tests/bundle.sh ~/Applications/Dropvert.app
 ```
 
-push と Pull Request では GitHub Actions（`macos-latest`）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
+push と Pull Request では GitHub Actions（macOS 15 と最新版）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
 
 ## 名前について
 
