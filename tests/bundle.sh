@@ -103,9 +103,6 @@ sips -s format heic -z 64 64 "$work/a_png.png" --out "$work/a_heic.heic" >/dev/n
 	printf '\73'
 } >"$work/a_gif.gif"
 
-# 元より大きくなって出力が捨てられないようにする
-for f in a_png.png a_jpeg.jpg a_gif.gif; do pad_file "$work/$f"; done
-
 for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_gif.gif; do
 	check "$work/${f%.*}.webp" "$("$res/convert.sh" "$work/$f" 85)" "$f を WebP へ変換"
 done
@@ -127,7 +124,6 @@ check "RGBY" "$(corners "$work/quad.jpg")" "(前提) 向きを調べる素材"
 for n in 1 2 3 4 5 6 7 8; do
 	tag_jpeg "$work/quad.jpg" "$n" "$work/o$n.jpg"
 	sips -s format heic "$work/o$n.jpg" --out "$work/h$n.heic" >/dev/null 2>&1
-	pad_file "$work/o$n.jpg"
 	check "$n $n" "$(orient "$work/o$n.jpg") $(orient "$work/h$n.heic")" \
 		"(前提) 向き $n の素材"
 	for f in "o$n.jpg" "h$n.heic"; do
@@ -251,7 +247,6 @@ for f in anim.gif pages.tiff anim.png anim.webp anim.avif images.heic; do
 		mkdir -p "$multi/out"
 		# 出力名が他の素材とぶつからないよう、1 件ずつ別の場所で変換する
 		cp "$multi/$f" "$multi/out/$f"
-		pad_file "$multi/out/$f"
 		got=$("$res/convert.sh" "$multi/out/$f" 85 "$fmt")
 		check "${want/"$multi"/$multi/out}" "$got" "$f を $fmt へ変換"
 		case "$got" in SKIP | FAIL:*) ;; *) check "1" "$([ -s "${got#KEEP:}" ] && echo 1)" "$f から作った $fmt がある" ;; esac

@@ -398,8 +398,6 @@ case_png_lossless_failure_is_ignored() {
 	local kind action want in="$case_dir/in"
 	mkdir -p "$in" "$case_dir/bin"
 	make_dots "$in/a.png"
-	# 画質 85 の出力が元より大きいと捨てられるので、少しだけ大きくする
-	head -c 4000 /dev/zero >>"$in/a.png"
 	cwebp -quiet -q 85 -metadata icc "$in/a.png" -o "$case_dir/want.webp"
 	want=$(md5 -q "$case_dir/want.webp")
 	for kind in nonzero garbage empty; do
@@ -1046,15 +1044,15 @@ make_tiny_gif() {
 	} >"$1"
 }
 
-# WebP / AVIF が元より大きくなったら出力を捨て、元ファイルにも既存の同名の
-# ファイルにも触らないこと。
+# 第 5 引数が 1 なら、WebP / AVIF が元より大きくなったときに出力を捨て、元ファイルにも
+# 既存の同名のファイルにも触らないこと。
 case_larger_output_is_discarded() {
 	local in="$case_dir/in" before size n
 	mkdir -p "$in" "$case_dir/tmp"
 	make_tiny_gif "$in/a.gif"
 	echo existing >"$in/a.webp"
 	before=$(md5 -q "$in/a.gif")
-	assert_eq "LARGER" "$(TMPDIR="$case_dir/tmp" "$conv" "$in/a.gif" 85)" "gif→webp"
+	assert_eq "LARGER" "$(TMPDIR="$case_dir/tmp" "$conv" "$in/a.gif" 85 webp 0 1)" "gif→webp"
 	assert_eq "$before existing" "$(md5 -q "$in/a.gif") $(cat "$in/a.webp")" "元と既存のファイル"
 	assert_dir_exactly "$in" a.gif a.webp
 	assert_eq "0" "$(count_files "$case_dir/tmp")" "一時ディレクトリの残り"
@@ -1063,44 +1061,65 @@ case_larger_output_is_discarded() {
 	rm -f "$in/a.webp"
 	cp "$in/a.gif" "$in/b.gif"
 	pad_file "$in/b.gif"
-	assert_eq "$in/b.webp" "$("$conv" "$in/b.gif" 85)" "(前提) 詰め物をすれば変換される"
+	assert_eq "$in/b.webp" "$("$conv" "$in/b.gif" 85 webp 0 1)" "(前提) 詰め物をすれば変換される"
 	size=$(stat -f %z "$in/b.webp")
 	n=$(stat -f %z "$in/a.gif")
 	rm -f "$in/b.gif" "$in/b.webp"
 	head -c $((size - n - 1)) /dev/zero >>"$in/a.gif"
-	assert_eq "LARGER" "$("$conv" "$in/a.gif" 85)" "1 バイト大きい"
+	assert_eq "LARGER" "$("$conv" "$in/a.gif" 85 webp 0 1)" "1 バイト大きい"
 	printf '\0' >>"$in/a.gif"
-	assert_eq "$in/a.webp" "$("$conv" "$in/a.gif" 85)" "同じ大きさ"
+	assert_eq "$in/a.webp" "$("$conv" "$in/a.gif" 85 webp 0 1)" "同じ大きさ"
 
 	cwebp -quiet -q 0 "$assets/raw/base.png" -o "$in/c.webp"
-	[ -z "$avif_out" ] || assert_eq "LARGER" "$("$conv" "$in/c.webp" 100 avif)" "webp→avif"
+	[ -z "$avif_out" ] || assert_eq "LARGER" "$("$conv" "$in/c.webp" 100 avif 0 1)" "webp→avif"
 
 	# 1 枚になる画像でも、大きくなるなら出力を残さない
 	make_inspect_sandbox "$case_dir/bin" "1 MULTIPLE"
 	sips -s format jpeg -s formatOptions 0 "$assets/raw/base.png" --out "$in/d.jpg" >/dev/null 2>&1
-	assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/d.jpg" lossless)" "複数の画像"
+	assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/d.jpg" lossless webp 0 1)" "複数の画像"
 	assert_dir_exactly "$in" a.gif a.webp c.webp d.jpg
 }
 
-# 縮小だけが目的とは言えない変換は、大きくなっても捨てないこと
+# 既定では、大きくなっても変換すること。有効になるのは 1 だけ
+case_larger_output_is_converted_by_default() {
+	local in="$case_dir/in" before arg
+	mkdir -p "$in"
+	make_tiny_gif "$in/a.gif"
+	echo existing >"$in/a.webp"
+	before=$(md5 -q "$in/a.gif")
+	assert_eq "$in/a-1.webp" "$("$conv" "$in/a.gif" 85)" "省略時"
+	[ "$(stat -f %z "$in/a-1.webp")" -gt "$(stat -f %z "$in/a.gif")" ] || bad "(前提) 元より大きい"
+	assert_eq "$before existing" "$(md5 -q "$in/a.gif") $(cat "$in/a.webp")" "元と既存のファイル"
+	for arg in "" 0 on 2; do
+		rm -f "$in/a-1.webp"
+		assert_eq "$in/a-1.webp" "$("$conv" "$in/a.gif" 85 webp 0 "$arg")" "第 5 引数 [$arg]"
+	done
+
+	# 1 枚になる画像は、大きくなっても元を残す印が付く
+	make_inspect_sandbox "$case_dir/bin" "1 MULTIPLE"
+	sips -s format jpeg -s formatOptions 0 "$assets/raw/base.png" --out "$in/d.jpg" >/dev/null 2>&1
+	assert_eq "KEEP:$in/d.webp" "$("$case_dir/bin/convert.sh" "$in/d.jpg" lossless)" "複数の画像"
+}
+
+# 縮小だけが目的とは言えない変換は、第 5 引数が 1 でも、大きくなった出力を捨てないこと
 case_larger_output_is_kept() {
 	local in="$case_dir/in" n
 	mkdir -p "$in"
 	make_tiny_gif "$in/a.gif"
-	assert_eq "$in/a.png" "$("$conv" "$in/a.gif" 85 png)" "gif→png"
-	assert_eq "$in/a.jpg" "$("$conv" "$in/a.gif" 85 jpeg)" "gif→jpeg"
+	assert_eq "$in/a.png" "$("$conv" "$in/a.gif" 85 png 0 1)" "gif→png"
+	assert_eq "$in/a.jpg" "$("$conv" "$in/a.gif" 85 jpeg 0 1)" "gif→jpeg"
 
 	cp "$assets/raw/base.heic" "$in/b.heic"
-	assert_eq "$in/b.webp" "$("$conv" "$in/b.heic" lossless)" "heic→webp"
+	assert_eq "$in/b.webp" "$("$conv" "$in/b.heic" lossless webp 0 1)" "heic→webp"
 	[ "$(stat -f %z "$in/b.webp")" -gt "$(stat -f %z "$in/b.heic")" ] || bad "(前提) heic より大きい"
 
 	# 余白を切り出したとき。向きの補正が重なっても同じ
 	sips -s format jpeg -s formatOptions 0 "$assets/raw/base.png" --out "$in/c.jpg" >/dev/null 2>&1
 	for n in 1 6; do
 		make_orientation_sandbox "$case_dir/bin" "$n"
-		assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/c.jpg" lossless webp 1)" "(前提) 向き $n 余白なし"
+		assert_eq "LARGER" "$("$case_dir/bin/convert.sh" "$in/c.jpg" lossless webp 1 1)" "(前提) 向き $n 余白なし"
 		make_orientation_sandbox "$case_dir/bin" "$n" "10 10 200 100 240 135"
-		assert_eq "$in/c.webp" "$("$case_dir/bin/convert.sh" "$in/c.jpg" lossless webp 1)" "向き $n 余白あり"
+		assert_eq "$in/c.webp" "$("$case_dir/bin/convert.sh" "$in/c.jpg" lossless webp 1 1)" "向き $n 余白あり"
 		rm -f "$in/c.webp"
 	done
 }
@@ -1169,7 +1188,6 @@ case_modification_time_is_kept() {
 case_animated_gif_to_webp() {
 	mkdir -p "$case_dir"
 	make_tiny_gif "$case_dir/anim.gif"
-	pad_file "$case_dir/anim.gif"
 	assert_eq "$case_dir/anim.webp" "$("$conv" "$case_dir/anim.gif" 85)" "出力パス"
 	assert_eq "2" "$(webpmux -info "$case_dir/anim.webp" 2>/dev/null |
 		awk -F': ' '/Number of frames/ {print $2}')" "フレーム数"
@@ -1397,6 +1415,26 @@ STUB
 	assert_eq "0" "$(sum_lines "$out" LARGER)" "無ければ LARGER は出ない"
 }
 
+# 第 7 引数が convert.sh まで届くこと。既定では大きくなっても変換し、LIST に載せる。
+case_run_skip_larger_arg() {
+	local out="$case_dir/out.txt" in="$case_dir/in" arg before after
+	mkdir -p "$in"
+	make_tiny_gif "$in/a.gif"
+	mklist "$case_dir/in.list" "$in/a.gif"
+	"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd1" webp 0 1 >"$out" 2>/dev/null
+	assert_eq "0 1 0" "$(sum "$out" CONVERTED) $(sum "$out" LARGER) $(sum_lines "$out" LIST)" "[1]"
+	assert_dir_exactly "$in" a.gif
+
+	for arg in "" on; do
+		rm -rf "$in/a.webp" "$case_dir/wd"
+		"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" webp 0 "$arg" >"$out" 2>/dev/null
+		assert_eq "1 0" "$(sum "$out" CONVERTED) $(sum_lines "$out" LARGER)" "[$arg] 件数"
+		assert_eq "a.gif " "$(nul_paths "$(sum "$out" LIST)" basename)" "[$arg] LIST の中身"
+		IFS=$'\t' read -r _ before after <<<"$(grep '^BYTES' "$out")"
+		[ "${after:-0}" -gt "${before:-0}" ] || bad "[$arg] BYTES が増加になっていない"
+	done
+}
+
 # 一部でもサイズを取れなければ BYTES を出さない。件数と LIST には影響しないこと。
 case_run_bytes_omitted_when_unreadable() {
 	mkdir -p "$case_dir/bin" "$case_dir/src"
@@ -1469,28 +1507,28 @@ case_applescript_can_write_avif() {
 case_applescript_load_settings() {
 	local got n=0 row key val i
 	local -a vals
-	local keys=(quality format originalAction trimPadding)
-	# 1 行が 1 件。左から quality / format / originalAction / trimPadding で、- は未設定。
+	local keys=(quality format originalAction trimPadding skipLarger showResult)
+	# 1 行が 1 件。列は keys の順で、- は未設定。
 	local rows=(
-		"- - - -"
-		"70 avif keep on"
-		"0 jpeg trash off"
-		"100 png keep on"
-		"lossless webp keep on"
-		"LOSSLESS webp keep on"
-		"999 bogus nonsense yes"
-		"-1 tiff delete 1"
-		"85.5 avif keep on"
-		"101 avif keep on"
-		"０ avif keep on"
-		"070 avif keep on"
-		"abc - keep -"
+		"- - - - - -"
+		"70 avif keep on on on"
+		"0 jpeg trash off off off"
+		"100 png keep on on off"
+		"lossless webp keep on off on"
+		"LOSSLESS webp keep on - -"
+		"999 bogus nonsense yes yes yes"
+		"-1 tiff delete 1 1 1"
+		"85.5 avif keep on on -"
+		"101 avif keep on - on"
+		"０ avif keep on - -"
+		"070 avif keep on - -"
+		"abc - keep - - -"
 	)
 	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
 	for row in "${rows[@]}"; do
 		n=$((n + 1))
 		read -r -a vals <<<"$row"
-		for i in 0 1 2 3; do
+		for i in "${!keys[@]}"; do
 			key=${keys[$i]}
 			val=${vals[$i]}
 			[ "$val" = "-" ] && continue
@@ -1506,26 +1544,26 @@ on run argv
 	repeat with i from 1 to (item 3 of argv) as integer
 		set d's prefsDomain to (item 2 of argv) & i & ".plist"
 		set s to d's loadSettings()
-		set end of r to (quality of s) & " " & (fmt of s) & " " & (orig of s) & " " & (trim of s)
+		set end of r to (quality of s) & " " & (fmt of s) & " " & (orig of s) & " " & (trim of s) & " " & (skipLarger of s) & " " & (showResult of s)
 	end repeat
 	set AppleScript's text item delimiters to linefeed
 	return r as text
 end run
 OSA
 	got=$(cat "$case_dir/got.txt")
-	assert_eq "85 webp trash off
-70 avif keep on
-0 jpeg trash off
-100 png keep on
-lossless webp keep on
-lossless webp keep on
-85 webp trash off
-85 webp trash off
-85 avif keep on
-85 avif keep on
-85 avif keep on
-85 avif keep on
-85 webp keep off" "$got" "読み出した設定 (不正な値と未設定は既定値)"
+	assert_eq "85 webp trash off off off
+70 avif keep on on on
+0 jpeg trash off off off
+100 png keep on on off
+lossless webp keep on off on
+lossless webp keep on off off
+85 webp trash off off off
+85 webp trash off off off
+85 avif keep on on off
+85 avif keep on off on
+85 avif keep on off off
+85 avif keep on off off
+85 webp keep off off off" "$got" "読み出した設定 (不正な値と未設定は既定値)"
 	# 読むだけで書き戻さないこと。設定を触っていない利用者の plist を作らないため。
 	[ ! -e "$case_dir/prefs1.plist" ] || bad "未設定なのに plist が作られている"
 	assert_eq "999" "$(defaults read "$case_dir/prefs7.plist" quality)" "不正な値を書き換えない"
@@ -1725,7 +1763,8 @@ case_run_parallel_matches_sequential() {
 		echo bad >"$d/e.png"
 		make_tiny_gif "$d/f.gif"
 		mklist "$d/in.list" "$d/a.png" "$d/b.jpg" "$d/c.heic" "$d/d.webp" "$d/e.png" "$d/f.gif"
-		"$repo/run.sh" "$d/in.list" 85 "$par" "$d/wd" >"$d/out.txt" 2>/dev/null
+		"$repo/run.sh" "$d/in.list" 85 "$par" "$d/wd" webp 0 1 >"$d/out.txt" 2>/dev/null
+		assert_eq "1" "$(sum "$d/out.txt" LARGER)" "(前提) 並列度 $par: 大きくなる画像"
 		# TMP と LIST はパスが毎回変わるので、値ではなく件数だけを見る。
 		# FAIL は理由まで比べる (並列のときだけ理由が変わる退行を捕まえる)。
 		s=$(grep -E '^(CONVERTED|LARGER|SKIPPED|UNPROCESSED)'$'\t' "$d/out.txt" | sort)
@@ -2119,6 +2158,7 @@ cases=(
 	case_encoders_write_to_tmpdir
 	case_larger_output_is_discarded
 	case_larger_output_is_kept
+	case_larger_output_is_converted_by_default
 	case_transparent_to_jpeg
 	case_modification_time_is_kept
 	case_animated_gif_to_webp
@@ -2132,6 +2172,7 @@ cases=(
 	case_run_bytes_omitted_when_unreadable
 	case_run_kept_not_in_list
 	case_run_larger_not_in_list
+	case_run_skip_larger_arg
 	case_applescript_size_text
 	case_applescript_can_write_avif
 	case_applescript_load_settings

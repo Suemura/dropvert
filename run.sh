@@ -1,12 +1,12 @@
 #!/bin/bash
 # 複数ファイルの変換を並列実行し、結果を集約する。
-#   使い方: run.sh <入力リストファイル> <品質: 0-100 または lossless> [並列度] [作業ディレクトリ] [出力形式] [余白トリム]
+#   使い方: run.sh <入力リストファイル> <品質: 0-100 または lossless> [並列度] [作業ディレクトリ] [出力形式] [余白トリム] [大きくなるなら捨てる]
 #
 # 入力リストファイルは 1 行 1 パス（改行区切り）。
 # 並列度は省略・0・数値以外のとき hw.ncpu を使う。1 を指定すれば逐次実行。
 # 作業ディレクトリを渡すとそこを使う（呼び出し側が進行度を見張るため）。省略時は mktemp。
 # 出力形式は省略時 webp（対応形式は convert.sh を参照）。
-# 余白トリムは 1 で有効、省略時 0。convert.sh にそのまま渡すだけ。
+# 余白トリムと「大きくなるなら捨てる」は 1 で有効、省略時 0。convert.sh にそのまま渡すだけ。
 #
 # 出力(stdout): タブ区切りのサマリ行のみ。
 #   TMP<TAB><作業ディレクトリ>            必ず 1 行。呼び出し側が使い終わったら削除する
@@ -17,7 +17,8 @@
 #                                         残すべきもの (convert.sh が KEEP: を返したもの)。
 #                                         LIST / BYTES / RENAME には含めない
 #   LARGER<TAB><件数>                     1 件以上のときのみ。元より大きくなるので出力を
-#                                         捨てたもの。CONVERTED にも FAIL にも数えない
+#                                         捨てたもの (第 7 引数が 1 のときだけ)。
+#                                         CONVERTED にも FAIL にも数えない
 #   LIST<TAB><パス>                       KEPT 以外の成功が 1 件以上のときのみ。その「元ファイル」の
 #                                         パスを NUL 区切りで並べたファイル (ゴミ箱へ移してよいもの)
 #   BYTES<TAB><変換前><TAB><変換後>       LIST に載せたファイルの合計サイズ (バイト)。LIST があり、
@@ -54,6 +55,11 @@ trim="${6:-0}"
 case "$trim" in
 1) ;;
 *) trim=0 ;;
+esac
+skiplarger="${7:-0}"
+case "$skiplarger" in
+1) ;;
+*) skiplarger=0 ;;
 esac
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -122,10 +128,10 @@ seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
 	else
 		src=""
 		IFS= read -r src <"$2/inputs/$idx"
-		"$3" "$src" "$4" "$5" "$6" >"$2/parts/$idx" 2>"$2/errors/$idx"
+		"$3" "$src" "$4" "$5" "$6" "$7" >"$2/parts/$idx" 2>"$2/errors/$idx"
 	fi
 	exec mv -f "$2/parts/$idx" "$2/results/$idx"
-' _ {} "$tmp" "$converter" "$q" "$fmt" "$trim"
+' _ {} "$tmp" "$converter" "$q" "$fmt" "$trim" "$skiplarger"
 
 # 集約は逐次で行う（競合の余地をなくす）。
 # 1 件ごとに外部コマンドを起動すると、小さい画像では変換そのものより集約の方が
