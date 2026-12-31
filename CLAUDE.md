@@ -73,7 +73,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 
 書くのは `Prefs.swift` だけ、読むのは `Dropvert.applescript` の `loadSettings` だけです。読み出しは毎回検証し、未設定・不正値なら既定値に落とします（**書き戻さない**。設定を触っていない利用者の plist を作らないため）。手で `defaults write` された値や古いバージョンが書いた値から身を守る役目もあるので、`Prefs` 側で検証しているからといって省かないでください。
 
-ドメイン名は `Dropvert.applescript` の `property prefsDomain`、`Prefs.swift` の `Pref.domain`、`build.sh` の `bundle_id` の **3 箇所に書いてあり、一致していないと設定が黙って無視されます**。値の語彙（`trash` / `keep` など）も両側で一致させてください。チェックボックスが off のときも `"keep"` を明示的に書きます（キーを消すと読み手が既定の `"trash"` に落ち、チェックを外したのに元ファイルがゴミ箱へ行きます）。
+ドメイン名は `Dropvert.applescript` の `property prefsDomain`、`Prefs.swift` の `Pref.domain`、`build.sh` の `bundle_id` の **3 箇所に書いてあり、一致していないと設定が黙って無視されます**（一致は `lint.sh` が調べます）。値の語彙（`trash` / `keep` など）も両側で一致させてください。チェックボックスが off のときも `"keep"` を明示的に書きます（キーを消すと読み手が既定の `"trash"` に落ち、チェックを外したのに元ファイルがゴミ箱へ行きます）。
 
 形式ごとの品質の扱い（`sips` の実測に基づく）:
 
@@ -116,6 +116,8 @@ bash -n convert.sh && bash -n run.sh && bash -n build.sh
 
 droplet は、同梱の 2 つを起動できることを確かめてから、その場所を PATH の先頭に足します（`bundledToolDir`）。起動できなければ Homebrew などで入れたものを使います。アプリのパスに `:` が入っている場合（Finder で名前に `/` を含むフォルダの下）も、PATH に書けないため同梱版は使えません。`cwebp` の存在確認も `convert.sh` の変換も同じ PATH を見るので、参照先は必ず揃います。`convert.sh` は同梱版を意識しません（単体で呼ぶと、手元の PATH にあるものを使います）。
 
+新しい正式版が出ると、`.github/workflows/libwebp.yml` が週に 1 回の確認で Issue を作ります。版の更新は自動では行いません。
+
 版を上げる手順:
 
 1. [配布元](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/index.html)の `libwebp-<版>-mac-arm64.tar.gz` を取得し、`shasum -a 256` の値と版を `build.sh` に書く
@@ -125,7 +127,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（64 ケース、15 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト

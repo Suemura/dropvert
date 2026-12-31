@@ -1131,6 +1131,72 @@ OSA
 100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
 }
 
+# 設定の読み出し。Dropvert.applescript の loadSettings を直接呼ぶ。
+# 保存先はケースのディレクトリに作る plist へ差し替え、利用者の設定は読み書きしない
+# (defaults はドメイン名の代わりに plist の絶対パスを受け取れる)。
+case_applescript_load_settings() {
+	local got n=0 row key val i
+	local -a vals
+	local keys=(quality format originalAction trimPadding)
+	# 1 行が 1 件。左から quality / format / originalAction / trimPadding で、- は未設定。
+	local rows=(
+		"- - - -"
+		"70 avif keep on"
+		"0 jpeg trash off"
+		"100 png keep on"
+		"lossless webp keep on"
+		"LOSSLESS webp keep on"
+		"999 bogus nonsense yes"
+		"-1 tiff delete 1"
+		"85.5 avif keep on"
+		"101 avif keep on"
+		"０ avif keep on"
+		"070 avif keep on"
+		"abc - keep -"
+	)
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	for row in "${rows[@]}"; do
+		n=$((n + 1))
+		read -r -a vals <<<"$row"
+		for i in 0 1 2 3; do
+			key=${keys[$i]}
+			val=${vals[$i]}
+			[ "$val" = "-" ] && continue
+			defaults write "$case_dir/prefs$n.plist" "$key" -string "$val"
+		done
+	done
+	got=$(osascript - "$case_dir/d.scpt" "$case_dir/prefs" "$n" <<'OSA'
+on run argv
+	set d to load script POSIX file (item 1 of argv)
+	set r to {}
+	repeat with i from 1 to (item 3 of argv) as integer
+		set d's prefsDomain to (item 2 of argv) & i & ".plist"
+		set s to d's loadSettings()
+		set end of r to (quality of s) & " " & (fmt of s) & " " & (orig of s) & " " & (trim of s)
+	end repeat
+	set AppleScript's text item delimiters to linefeed
+	return r as text
+end run
+OSA
+	)
+	assert_eq "85 webp trash off
+70 avif keep on
+0 jpeg trash off
+100 png keep on
+lossless webp keep on
+lossless webp keep on
+85 webp trash off
+85 webp trash off
+85 avif keep on
+85 avif keep on
+85 avif keep on
+85 avif keep on
+85 webp keep off" "$got" "読み出した設定 (不正な値と未設定は既定値)"
+	# 読むだけで書き戻さないこと。設定を触っていない利用者の plist を作らないため。
+	[ ! -e "$case_dir/prefs1.plist" ] || bad "未設定なのに plist が作られている"
+	assert_eq "999" "$(defaults read "$case_dir/prefs7.plist" quality)" "不正な値を書き換えない"
+}
+
 # 成功が 0 件なら LIST 行そのものが出ないこと
 case_run_no_success_no_list() {
 	setup base.webp
@@ -1627,6 +1693,7 @@ cases=(
 	case_run_bytes_omitted_when_unreadable
 	case_run_kept_not_in_list
 	case_applescript_size_text
+	case_applescript_load_settings
 	case_run_no_success_no_list
 	case_run_workdir_contract
 	case_run_exit_is_always_created
