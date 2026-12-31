@@ -1165,7 +1165,9 @@ case_applescript_load_settings() {
 			defaults write "$case_dir/prefs$n.plist" "$key" -string "$val"
 		done
 	done
-	got=$(osascript - "$case_dir/d.scpt" "$case_dir/prefs" "$n" <<'OSA'
+	# $( ) の中に置かないこと。bash 3.2 は $( ) の中のヒアドキュメントの ' も数えるため、
+	# d's のような書き方が奇数個あると構文エラーになる。
+	osascript - "$case_dir/d.scpt" "$case_dir/prefs" "$n" >"$case_dir/got.txt" <<'OSA'
 on run argv
 	set d to load script POSIX file (item 1 of argv)
 	set r to {}
@@ -1178,7 +1180,7 @@ on run argv
 	return r as text
 end run
 OSA
-	)
+	got=$(cat "$case_dir/got.txt")
 	assert_eq "85 webp trash off
 70 avif keep on
 0 jpeg trash off
