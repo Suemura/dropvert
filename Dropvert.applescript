@@ -12,6 +12,11 @@ property defaultOriginal : "trash"
 property defaultTrim : "off"
 -- 同時に変換する数。"0" で CPU コア数 (hw.ncpu)、"1" で逐次実行
 property parallelism : "0"
+-- 進行度を確認する間隔 (秒)。変換が終わってから通知までの待ち時間の上限にもなる。
+-- 短くするほど CPU を使う。0.15 は、変換を妨げない範囲で選んだ値 (0.1 だと増える)。
+property pollInterval : 0.15
+-- プロセスの生存確認 (ps) を挟む間隔。確認 7 回に 1 回 = 約 1 秒ごと。
+property aliveCheckEvery : 7
 
 -- 設定画面。同梱した Prefs (Swift 製) を開くだけ。設定の中身はあちらが持つ。
 --
@@ -61,7 +66,8 @@ on run
 end run
 
 on open droppedItems
-	set shellPrefix to "export PATH=/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; "
+	set basePath to "/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	set shellPrefix to "export PATH=" & basePath & "; "
 	set runnerPath to POSIX path of (path to resource "run.sh")
 
 	set s to my loadSettings()
@@ -78,10 +84,14 @@ on open droppedItems
 	-- cwebp の存在確認。WebP だけは sips が書き出せず外部コマンドに頼るため、
 	-- 出力形式が WebP のときだけ確認する。
 	if theFormat is "webp" then
+		-- 同梱の WebP ツールが使えるなら PATH の先頭に足す。存在確認も convert.sh の
+		-- 変換も同じ PATH を見るので、確認したものと違うものが使われることはない。
+		set toolDir to my bundledToolDir()
+		if toolDir is not "" then set shellPrefix to "export PATH=" & quoted form of (toolDir & ":" & basePath) & "; "
 		try
 			do shell script shellPrefix & "command -v cwebp"
 		on error
-			display alert "cwebp が見つかりません" message "WebP の書き出しには cwebp が必要です。Homebrew でインストールしてください:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
+			display alert "cwebp が見つかりません" message "同梱の cwebp を使えませんでした (Apple シリコンと macOS 15 以降が必要です)。Homebrew でインストールすると WebP へ変換できます:" & return & return & "brew install webp" & return & return & "アプリをダブルクリックすると、出力形式を AVIF / JPEG / PNG に変更できます (これらは追加のインストールなしで変換できます)。" as critical
 			return
 		end try
 	end if
@@ -103,6 +113,8 @@ on open droppedItems
 	set convertedCount to 0
 	set skippedCount to 0
 	set unprocessedCount to 0
+	set bytesBefore to ""
+	set bytesAfter to ""
 	set succListPath to ""
 	set renListPath to ""
 	set tmpDir to ""
@@ -161,17 +173,32 @@ on open droppedItems
 		end try
 
 		-- 進行度の見張り。1 回の呼び出しで「完了件数」と「まだ動いているか」を取る。
-		-- 終了判定は exit ファイルと kill -0 の二重。run.sh が異常終了しても抜けられる。
-		set statusCmd to "/bin/ls -1 " & quoted form of (workDir & "/results") & " 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' '; " & my aliveCmd(workDir, runnerPID)
+		-- 終了判定は exit ファイルとプロセスの生存確認の二重。run.sh が異常終了しても
+		-- 抜けられる。普段は exit ファイルだけを見て、外部コマンド (ps) が要る生存確認は
+		-- 間引く。シェルの組み込みだけで済ませ、1 回あたりの負荷を抑えている。
+		set countPart to my countCmd(workDir & "/results")
+		set quickCmd to countPart & "if [ -e " & quoted form of (workDir & "/exit") & " ]; then echo DONE; else echo RUN; fi"
+		set fullCmd to countPart & my aliveCmd(workDir, runnerPID)
+		set pollCount to 0
+		set shownCount to 0
 		try
 			repeat
-				set statusText to do shell script statusCmd
+				set pollCount to pollCount + 1
+				if pollCount mod aliveCheckEvery is 0 then
+					set statusText to do shell script fullCmd
+				else
+					set statusText to do shell script quickCmd
+				end if
 				set doneCount to (paragraph 1 of statusText) as integer
 				if doneCount > totalCount then set doneCount to totalCount
-				set progress completed steps to doneCount
-				set progress additional description to my progressText(doneCount, totalCount)
+				-- 進捗ウィンドウの描き直しは確認そのものより重いので、変わったときだけ行う
+				if doneCount is not shownCount then
+					set progress completed steps to doneCount
+					set progress additional description to my progressText(doneCount, totalCount)
+					set shownCount to doneCount
+				end if
 				if (paragraph 2 of statusText) is "DONE" then exit repeat
-				delay 0.3
+				delay pollInterval
 			end repeat
 		on error errMsg number errNum
 			-- -128 は進捗ウィンドウの「停止」。それ以外 (見張り自体の失敗) も
@@ -232,6 +259,10 @@ on open droppedItems
 					set skippedCount to (item 2 of fields) as integer
 				else if tagName is "UNPROCESSED" and (count of fields) ≥ 2 then
 					set unprocessedCount to (item 2 of fields) as integer
+				else if tagName is "BYTES" and (count of fields) ≥ 3 then
+					-- ここでは数値にしない。解釈に失敗するとゴミ箱への移動と後片付けが飛ぶ
+					set bytesBefore to item 2 of fields
+					set bytesAfter to item 3 of fields
 				else if tagName is "LIST" and (count of fields) ≥ 2 then
 					set succListPath to item 2 of fields
 				else if tagName is "RENAME" and (count of fields) ≥ 2 then
@@ -292,6 +323,9 @@ on open droppedItems
 	if (count of failedList) > 0 then
 		set msg to msg & " / " & (count of failedList as text) & " 件失敗"
 	end if
+	-- サイズは件数の後ろに置く。通知が途中で省略されても件数は読めるように。
+	set sizeSummary to my sizeText(bytesBefore, bytesAfter)
+	if sizeSummary is not "" then set msg to msg & "　" & sizeSummary
 
 	try
 		if trashFailed is not "" then
@@ -354,6 +388,74 @@ on progressText(doneCount, totalCount)
 	if totalCount > 0 then set pct to (doneCount * 100) div totalCount
 	return (doneCount as text) & " / " & (totalCount as text) & " (" & (pct as text) & "%)"
 end progressText
+
+-- 同梱の WebP ツールの場所。使えなければ "" を返し、Homebrew などで入れたものに任せる。
+-- 置いてあるかではなく、実際に起動できるかを見る (Intel や古い macOS では動かない)。
+-- 絶対パスで呼んで確かめてはいけない。: を含む場所にアプリを置くと、起動はできるのに
+-- PATH からは見つからない。PATH を同梱先だけに絞るのは、Homebrew のものが見つかって
+-- 「使える」と誤認しないため。
+on bundledToolDir()
+	try
+		set toolDir to (POSIX path of (path to me)) & "Contents/Resources/webp"
+		do shell script "PATH=" & quoted form of toolDir & "; cwebp -version && gif2webp -version"
+		return toolDir
+	on error
+		return ""
+	end try
+end bundledToolDir
+
+-- 変換前後の合計サイズ「48.2 MB → 8.4 MB（82.6%削減）」。引数はバイト数の文字列。
+-- 表示のためだけの値なので、おかしければ空を返して件数だけの通知にする。
+on sizeText(beforeText, afterText)
+	try
+		set b to beforeText as real
+		set a to afterText as real
+		if b ≤ 0 or a ≤ 0 then return ""
+		set pct to (b - a) / b * 100
+		if pct ≥ 0.05 then
+			-- 出力は必ず 1 バイト以上あるので「100.0%削減」にはしない
+			if pct > 99.9 then set pct to 99.9
+			set change to my oneDecimalText(pct) & "%削減"
+		else if pct ≤ -0.05 then
+			set change to my oneDecimalText(-pct) & "%増加"
+		else
+			set change to "増減なし"
+		end if
+		return my byteText(b) & " → " & my byteText(a) & "（" & change & "）"
+	on error
+		return ""
+	end try
+end sizeText
+
+-- バイト数を Finder と同じ 1000 進の単位で表す。丸めて 1000.0 になる値は
+-- 次の単位へ送る (999,960 バイトは「1000.0 KB」ではなく「1.0 MB」)。
+on byteText(n)
+	if n < 1000 then return ((n as integer) as text) & " B"
+	set unitNames to {"KB", "MB", "GB", "TB"}
+	repeat with i from 1 to count of unitNames
+		set n to n / 1000
+		if n < 999.95 or i is (count of unitNames) then
+			return my oneDecimalText(n) & " " & (item i of unitNames)
+		end if
+	end repeat
+end byteText
+
+-- 正の数を小数 1 桁の文字列にする。1000 以上は整数にする。実数のまま文字列に
+-- すると 10000 から「1.0E+4」になるため (増加率は 100% をいくらでも超えうる)。
+-- round は 2^31 を超えると桁あふれして負の数になるので、大きい値を渡さないこと。
+on oneDecimalText(x)
+	if x ≥ 1000 then return (round x rounding as taught in school) as text
+	-- 小数点の記号が地域の設定で変わらないよう、整数から組み立てる
+	set t to round (x * 10) rounding as taught in school
+	return ((t div 10) as text) & "." & ((t mod 10) as text)
+end oneDecimalText
+
+-- ディレクトリ直下のファイル数を 1 行で返すシェル片。ls や wc を起動せず glob で数える。
+-- 起動直後は results/ がまだ無いことがあり、空のときは glob が "*" のまま残る。
+-- どちらも 0 を返すこと (数字が返らないと、見張りの失敗とみなして中止してしまう)。
+on countCmd(d)
+	return "set --; cd " & quoted form of d & " 2>/dev/null && set -- *; if [ -e \"$1\" ]; then echo $#; else echo 0; fi; "
+end countCmd
 
 -- run.sh がまだ動いているかを 1 行で返すシェル片。exit ファイルが先で、
 -- 無ければプロセスの生存を見る (消えていれば DONE)。

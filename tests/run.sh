@@ -14,6 +14,8 @@ set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 conv="$repo/convert.sh"
+# shellcheck source=quad.sh
+. "$repo/tests/quad.sh"
 
 # 変換に要るコマンドが無ければ、テストだけ緑になる余地を作らずに落とす。
 # 複数の名前をまとめて command -v に渡さないこと。macOS の bash 3.2 は
@@ -179,7 +181,7 @@ assert_dir_exactly() {
 # ------------------------------------------------ run.sh 層のためのヘルパ
 
 # run.sh のサマリ行のタグ。ここに無いものが stdout に出たら契約違反。
-summary_tags='TMP|CONVERTED|SKIPPED|UNPROCESSED|LIST|RENAME|FAIL'
+summary_tags='TMP|CONVERTED|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|FAIL'
 
 # ディレクトリ直下のファイル数。ls -l | wc -l と違って
 # ディレクトリが無い場合も 0 を返す。
@@ -250,16 +252,45 @@ nul_lines() {
 }
 
 # 余白トリムが効く状態を作る。convert.sh は自分と同じディレクトリの Trim を
-# 見るので、コピーと矩形を返すだけのスタブを 1 つのディレクトリに揃える。
+# 見るので、コピーと、矩形と「切れていない」を返すだけのスタブを 1 つのディレクトリに揃える。
 # run.sh も同じ場所に置けば $here/convert.sh がこのコピーを指す。
 make_trim_sandbox() {
 	# <ディレクトリ> — convert.sh (と run.sh) のコピー + Trim スタブを置く
 	mkdir -p "$1"
 	cp "$conv" "$1/convert.sh"
 	cp "$repo/run.sh" "$1/run.sh"
-	printf '#!/bin/sh\necho "10 10 200 100 240 135"\n' >"$1/Trim"
+	cat >"$1/Trim" <<'STUB'
+#!/bin/sh
+[ "$1" = "--inspect" ] && echo "1 OK" || echo "10 10 200 100 240 135"
+STUB
 	chmod +x "$1/Trim"
 	return 0
+}
+
+# 外部コマンドの失敗を再現するスタブ。PATH の先頭に置いて使う。
+#   nonzero : 読める出力を書いたうえで異常終了する。終了コードを見ていないと
+#             気づけない (壊れた出力にすると、中身の検証だけで落ちてしまう)
+#   garbage : 壊れた出力を書いて正常終了する。中身を見ていないと気づけない
+# 出力先は -o / --out の次の引数。それが無い呼び出し (sips -g など) は本物に渡す。
+make_encoder_stub() {
+	# <ディレクトリ> <コマンド名> <nonzero|garbage>
+	local real action
+	real=$(command -v "$2")
+	# $a はスタブの中で展開される。ここで展開させない。
+	# shellcheck disable=SC2016
+	action='echo "broken output" >"$a"; exit 0'
+	[ "$3" = "nonzero" ] && action="\"$real\" \"\$@\"; exit 1"
+	mkdir -p "$1"
+	cat >"$1/$2" <<STUB
+#!/bin/bash
+prev=""
+for a in "\$@"; do
+	case "\$prev" in -o | --out) $action ;; esac
+	prev=\$a
+done
+exec "$real" "\$@"
+STUB
+	chmod +x "$1/$2"
 }
 
 # ケース専用のディレクトリに素材を置く。ケース同士が混ざらず、
@@ -317,6 +348,19 @@ case_gif_to_webp() {
 	assert_eq "$case_dir/base.webp" "$out" "出力パス"
 	assert_image "$case_dir/base.webp" webp
 	assert_dir_exactly "$case_dir" base.gif base.webp
+}
+
+# 相対パスや、ドットを含むディレクトリ・拡張子の無い名前でも出力先が狂わないこと
+case_relative_and_dotted_paths() {
+	mkdir -p "$case_dir/v1.0"
+	cp "$assets/base.png" "$case_dir/rel.png"
+	cp "$assets/base.png" "$case_dir/v1.0/noext"
+	assert_eq "./rel.webp" "$(cd "$case_dir" && "$conv" rel.png 85)" "相対パスの出力"
+	assert_eq "$case_dir/v1.0/noext.webp" "$("$conv" "$case_dir/v1.0/noext" 85)" "拡張子なしの出力"
+	assert_dir_exactly "$case_dir/v1.0" noext noext.webp
+	assert_image "$case_dir/rel.webp" webp
+	assert_eq "$case_dir/rel-1.webp" "$("$conv" "$case_dir//rel.png" 85 WEBP)" \
+		"連続した / と大文字の出力形式"
 }
 
 # HEIC は sips で PNG に中間変換してから cwebp に渡す経路
@@ -387,16 +431,30 @@ case_quality_extremes() {
 	done
 }
 
-# 呼び出し側の検証をすり抜けた不正な品質でも、既定値で変換できること
+# 呼び出し側の検証をすり抜けた不正な品質でも、既定値 (85) で変換できること。
+# 中身まで既定値の出力と比べる。桁あふれした数や先頭ゼロの数が素通りしても、
+# 形式によっては変換自体は成功してしまうため。
 case_quality_invalid() {
-	local q out
-	for q in abc 150 ""; do
+	local q out want
+	setup base.png
+	"$conv" "$case_dir/base.png" 85 >/dev/null
+	want=$(md5 -q "$case_dir/base.webp")
+	for q in abc 101 150 "" -1 +5 85.5 " 85" LOSSLESS 007 0100 ８５ 99999999999999999999; do
 		mkdir -p "$case_dir/q"
 		cp "$assets/base.png" "$case_dir/q/base.png"
-		out=$("$conv" "$case_dir/q/base.png" "$q")
+		out=$("$conv" "$case_dir/q/base.png" "$q" 2>"$case_dir/err.txt")
 		assert_eq "$case_dir/q/base.webp" "$out" "品質 [$q] の出力パス"
-		assert_image "$case_dir/q/base.webp" webp
+		assert_eq "$want" "$(md5 -q "$case_dir/q/base.webp")" "品質 [$q] は 85 と同じ出力"
+		assert_eq "" "$(cat "$case_dir/err.txt")" "品質 [$q] の stderr"
 		rm -rf "$case_dir/q"
+	done
+	# AVIF は 100 を 99 に丸めている。先頭ゼロがその丸めをすり抜けないこと。
+	assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
+	# 正しい値まで 85 に落としていないこと
+	for q in 0 9 10 99 100 lossless; do
+		rm -f "$case_dir/base.webp"
+		"$conv" "$case_dir/base.png" "$q" >/dev/null
+		[ "$(md5 -q "$case_dir/base.webp")" != "$want" ] || bad "品質 [$q] が 85 として扱われた"
 	done
 }
 
@@ -443,6 +501,168 @@ case_animated_webp_is_skipped() {
 	assert_dir_exactly "$case_dir" anim.webp base.webp base-1.webp bin
 }
 
+# 向きの印が付いた画像は、画素を回してから WebP / AVIF にすること。印を読む Trim は
+# スタブにして、向きごとの操作の対応と経路だけを見る (印の読み取りは bundle.sh)。
+make_orientation_sandbox() {
+	# <ディレクトリ> <向き> [余白の矩形]
+	make_trim_sandbox "$1"
+	cat >"$1/Trim" <<STUB
+#!/bin/sh
+[ "\$1" = "--inspect" ] && echo "$2 OK" || echo "${3:-NONE}"
+STUB
+}
+
+case_orientation_is_applied() {
+	local row n f fmt out size
+	mkdir -p "$case_dir/in"
+	make_quad "$case_dir/in/a.png"
+	sips -s format tiff "$case_dir/in/a.png" --out "$case_dir/in/b.tiff" >/dev/null 2>&1
+	# 8 通りの対応は 1 つの経路で見れば足りる。残りの経路は向き 6 だけで見る
+	# (形式との全組み合わせは bundle.sh が見ている)。
+	for row in "1 a.png webp" "2 a.png webp" "3 a.png webp" "4 a.png webp" \
+		"5 a.png webp" "7 a.png webp" "8 a.png webp" "6 a.png webp" \
+		"6 a.png avif" "6 b.tiff webp" "6 b.tiff avif"; do
+		# shellcheck disable=SC2086
+		set -- $row
+		n=$1 f=$2 fmt=$3
+		make_orientation_sandbox "$case_dir/bin" "$n"
+		# 5〜8 は縦横が入れ替わる
+		if [ "$n" -ge 5 ]; then size="160 240"; else size="240 160"; fi
+		out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 2>/dev/null)
+		assert_eq "$(expected_corners "$n")" "$(corners "$out")" "向き $n ${f}→$fmt"
+		assert_eq "$size" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+			awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "向き $n ${f}→$fmt の寸法"
+		rm -f "$out"
+	done
+	# JPEG は sips が印を引き継ぐ。画素まで回すと二重に回る
+	out=$("$case_dir/bin/convert.sh" "$case_dir/in/a.png" 85 jpeg)
+	assert_eq "RGBY" "$(corners "$out")" "jpeg への変換では回さない"
+	rm -f "$out"
+	assert_dir_exactly "$case_dir/in" a.png b.tiff
+}
+
+# 余白の矩形は回す前の座標。切り出してから回すこと。
+# 左上の赤だけを横長に切り出すと、向き 6 では縦長の赤になる。
+case_orientation_with_trim() {
+	local f fmt out
+	mkdir -p "$case_dir/in"
+	make_quad "$case_dir/in/a.png"
+	sips -s format tiff "$case_dir/in/a.png" --out "$case_dir/in/b.tiff" >/dev/null 2>&1
+	cwebp -quiet -lossless "$case_dir/in/a.png" -o "$case_dir/in/c.webp"
+	make_orientation_sandbox "$case_dir/bin" 6 "5 5 90 50 240 160"
+	for f in a.png b.tiff c.webp; do
+		for fmt in webp avif; do
+			out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 1 2>/dev/null)
+			assert_eq "RRRR" "$(corners "$out")" "${f}→$fmt"
+			assert_eq "50 90" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+				awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "${f}→$fmt の寸法"
+			rm -f "$out"
+		done
+	done
+	# 削れる余白が無ければ、向きの印が付いていても同じ形式は対象外のまま
+	make_orientation_sandbox "$case_dir/bin" 6
+	assert_eq "SKIP" "$("$case_dir/bin/convert.sh" "$case_dir/in/c.webp" 85 webp 1)" "余白なしの webp→webp"
+}
+
+# 途中で切れた画像を sips -r に直接渡すと、欠けた部分を灰色で埋めて成功を返す。
+# それを成功と数えると、元ファイルがゴミ箱へ行く。
+#
+# 切れた画像は先に Trim の検査が弾くが、検査は構造しか見ない。スタブに「切れて
+# いない」と答えさせ、検査を通り抜けた破損を後段が弾くことを見る。
+case_orientation_truncated_input() {
+	local f n
+	mkdir -p "$case_dir/in"
+	make_orientation_sandbox "$case_dir/bin" 6
+	for f in base.png base.jpg base.heic base.tiff; do
+		n=$(stat -f %z "$assets/$f")
+		head -c $((n / 2)) "$assets/$f" >"$case_dir/in/$f"
+		assert_prefix "FAIL:" "$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 2>/dev/null)" "途中で切れた $f"
+		assert_dir_exactly "$case_dir/in" "$f"
+		rm -f "$case_dir/in/$f"
+	done
+}
+
+# 回せなかったら失敗にすること (倒れたままの画像を成功にしない)。
+# 一時ディレクトリも残さない。
+case_orientation_failure() {
+	local kind action fmt
+	setup base.png
+	mkdir -p "$case_dir/tmp" "$case_dir/stub"
+	make_orientation_sandbox "$case_dir/bin" 6
+	for kind in nonzero noout; do
+		if [ "$kind" = "nonzero" ]; then action="exit 1"; else action="exit 0"; fi
+		cat >"$case_dir/stub/sips" <<STUB
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = "-r" ] && $action; done
+exec /usr/bin/sips "\$@"
+STUB
+		chmod +x "$case_dir/stub/sips"
+		for fmt in webp avif; do
+			assert_eq "$reason_other" "$(TMPDIR="$case_dir/tmp" PATH="$case_dir/stub:$PATH" \
+				"$case_dir/bin/convert.sh" "$case_dir/base.png" 85 "$fmt" 2>/dev/null)" "[$kind $fmt]"
+			assert_eq "0" "$(count_files "$case_dir/tmp")" "[$kind $fmt] 一時ディレクトリの残り"
+		done
+	done
+	assert_dir_exactly "$case_dir" base.png bin stub tmp
+}
+
+# 向きの印が無い画像は、Trim が無いときと同じ出力になること
+case_orientation_none() {
+	local want
+	setup base.png
+	"$conv" "$case_dir/base.png" 85 >/dev/null
+	want=$(md5 -q "$case_dir/base.webp")
+	rm -f "$case_dir/base.webp"
+	make_orientation_sandbox "$case_dir/bin" 1
+	assert_eq "$case_dir/base.webp" "$("$case_dir/bin/convert.sh" "$case_dir/base.png" 85)" "出力パス"
+	assert_eq "$want" "$(md5 -q "$case_dir/base.webp")" "出力"
+}
+
+# 途中で切れていると分かった画像と、検査の答えが想定外だった画像は変換しない。
+# 判定そのものは bundle.sh が実物の Trim で見る。素材は切れていないので、答えを
+# 無視すると変換に成功してしまい、ここで分かる。
+make_inspect_sandbox() {
+	# <ディレクトリ> <--inspect の答え> [終了コード]
+	make_trim_sandbox "$1"
+	cat >"$1/Trim" <<STUB
+#!/bin/sh
+if [ "\$1" = "--inspect" ]; then echo "$2"; exit ${3:-0}; fi
+echo "10 10 200 100 240 135"
+STUB
+}
+
+case_input_truncated() {
+	local answer fmt bin="$case_dir/bin"
+	mkdir -p "$case_dir/in"
+	cp "$assets/base.tiff" "$assets/base.png" "$case_dir/in/"
+	for answer in "1 TRUNCATED" "6 TRUNCATED"; do
+		make_inspect_sandbox "$bin" "$answer"
+		for fmt in webp avif jpeg png; do
+			assert_eq "FAIL:画像が途中で切れている" \
+				"$("$bin/convert.sh" "$case_dir/in/base.tiff" 85 "$fmt")" "[$answer] $fmt"
+		done
+		# 同じ形式は、切り出しで再エンコードするときだけ失敗になる
+		assert_eq "FAIL:画像が途中で切れている" \
+			"$("$bin/convert.sh" "$case_dir/in/base.png" 85 png 1)" "[$answer] 余白ありの png→png"
+		assert_eq "SKIP" "$("$bin/convert.sh" "$case_dir/in/base.png" 85 png)" "[$answer] png→png"
+	done
+	assert_dir_exactly "$case_dir/in" base.png base.tiff
+}
+
+case_input_inspection_unexpected() {
+	local answer bin="$case_dir/bin"
+	setup base.png
+	for answer in "" "1" "0 OK" "9 OK" "66 OK" "1 OK x" "FAIL:x" "10 10 200 100 240 135"; do
+		make_inspect_sandbox "$bin" "$answer"
+		assert_eq "FAIL:元の画像を確かめられない" \
+			"$("$bin/convert.sh" "$case_dir/base.png" 85 jpeg)" "[$answer]"
+	done
+	make_inspect_sandbox "$bin" "1 OK" 1
+	assert_eq "FAIL:元の画像を確かめられない" \
+		"$("$bin/convert.sh" "$case_dir/base.png" 85 jpeg)" "異常終了"
+	assert_dir_exactly "$case_dir" base.png bin
+}
+
 case_unknown_format() {
 	setup base.png
 	assert_eq "FAIL:未知の出力形式" "$("$conv" "$case_dir/base.png" 85 tiff)" "未知の出力形式"
@@ -468,8 +688,84 @@ case_folder_is_rejected() {
 case_broken_file_leaves_nothing() {
 	mkdir -p "$case_dir"
 	echo bad >"$case_dir/broken.png"
-	assert_prefix "FAIL:" "$("$conv" "$case_dir/broken.png" 85)" "壊れた PNG"
+	assert_prefix "FAIL:" "$("$conv" "$case_dir/broken.png" 85 2>/dev/null)" "壊れた PNG"
 	assert_dir_exactly "$case_dir" broken.png
+}
+
+# 失敗の理由は決まった日本語だけで、ツールの出力 (英語・フルパス) を混ぜないこと。
+# 利用者にはこの文言がそのままダイアログに出る。
+reason_unreadable="FAIL:画像として読み込めない（壊れているか、対応していない形式）"
+reason_other="FAIL:変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+
+case_reason_unreadable() {
+	local row input fmt
+	mkdir -p "$case_dir/in"
+	for row in "a.png webp" "a.jpg webp" "a.gif webp" "a.heic webp" \
+		"a.png avif" "a.png jpeg" "a.jpg png"; do
+		input=${row% *} fmt=${row#* }
+		echo bad >"$case_dir/in/$input"
+		assert_eq "$reason_unreadable" \
+			"$("$conv" "$case_dir/in/$input" 85 "$fmt" 2>"$case_dir/err.txt")" "${input}→$fmt"
+		assert_dir_exactly "$case_dir/in" "$input"
+		# 原因を調べられるよう、ツールの出力は stderr に残す
+		[ -s "$case_dir/err.txt" ] || bad "${input}→$fmt: stderr が空"
+		rm -f "$case_dir/in/$input"
+	done
+	cp "$assets/base.png" "$case_dir/in/secret.png"
+	chmod 000 "$case_dir/in/secret.png"
+	assert_eq "FAIL:読み取り権限なし" "$("$conv" "$case_dir/in/secret.png" 85 2>/dev/null)" "読み取り権限なし"
+	: >"$case_dir/in/empty.png"
+	assert_eq "$reason_unreadable" "$("$conv" "$case_dir/in/empty.png" 85 2>/dev/null)" "0 バイト"
+}
+
+# WebP は縦横 16383px まで。画像は壊れていないので、そうと分かる理由を返す。
+case_reason_too_large() {
+	local reason="FAIL:WebP にできる大きさ（縦横 16383px まで）を超えている" ext
+	mkdir -p "$case_dir"
+	sips -z 17000 8 "$assets/base.png" --out "$case_dir/tall.png" >/dev/null 2>&1
+	sips -s format tiff "$case_dir/tall.png" --out "$case_dir/tall.tiff" >/dev/null 2>&1
+	assert_eq "17000" "$(sips -g pixelHeight "$case_dir/tall.tiff" 2>/dev/null |
+		awk '/pixelHeight/ {print $2}')" "(前提) 素材の高さ"
+	sips -s format gif "$case_dir/tall.png" --out "$case_dir/tall.gif" >/dev/null 2>&1
+	for ext in png tiff gif; do
+		assert_eq "$reason" "$("$conv" "$case_dir/tall.$ext" 85 2>/dev/null)" "$ext"
+	done
+	assert_dir_exactly "$case_dir" tall.png tall.tiff tall.gif
+}
+
+# 入力は読めるのに変換できなかった場合
+case_reason_encoder_failure() {
+	local kind
+	setup base.png
+	cp "$assets/base.png" "$case_dir/BAD_DIMENSION.png"
+	for kind in nonzero garbage; do
+		make_encoder_stub "$case_dir/$kind" cwebp "$kind"
+		assert_eq "$reason_other" \
+			"$(PATH="$case_dir/$kind:$PATH" "$conv" "$case_dir/base.png" 85 2>/dev/null)" "$kind"
+	done
+	# エラーに含まれるパスを、大きさの超過と取り違えないこと
+	mkdir -p "$case_dir/echo"
+	# shellcheck disable=SC2016
+	printf '#!/bin/bash\necho "Error: $*" >&2\nexit 1\n' >"$case_dir/echo/cwebp"
+	chmod +x "$case_dir/echo/cwebp"
+	assert_eq "$reason_other" \
+		"$(PATH="$case_dir/echo:$PATH" "$conv" "$case_dir/BAD_DIMENSION.png" 85 2>/dev/null)" \
+		"名前に BAD_DIMENSION を含む"
+	# 変換ツールが無いだけなのに、画像のせいにしないこと
+	assert_eq "FAIL:cwebp が無い (brew install webp)" \
+		"$(PATH=/usr/bin:/bin:/usr/sbin:/sbin "$conv" "$case_dir/base.png" 85 2>/dev/null)" "cwebp が無い"
+	assert_dir_exactly "$case_dir" base.png BAD_DIMENSION.png nonzero garbage echo
+}
+
+# 拡張子しか無い名前 (.png) でも、元の名前が残ること
+case_dotfile_name() {
+	mkdir -p "$case_dir"
+	cp "$assets/base.png" "$case_dir/.png"
+	cp "$assets/base.png" "$case_dir/.photo.png"
+	assert_eq "$case_dir/.png.webp" "$("$conv" "$case_dir/.png" 85)" ".png"
+	assert_eq "$case_dir/.png-1.webp" "$("$conv" "$case_dir/.png" 85)" ".png の 2 回目"
+	assert_eq "$case_dir/.photo.webp" "$("$conv" "$case_dir/.photo.png" 85)" ".photo.png"
+	assert_dir_exactly "$case_dir" .png .photo.png .png.webp .png-1.webp .photo.webp
 }
 
 case_tricky_file_names() {
@@ -486,6 +782,81 @@ case_tricky_file_names() {
 		"with space.png" "with space.webp" \
 		"日本語.png" "日本語.webp" \
 		"絵文字🎨.png" "絵文字🎨.webp"
+}
+
+# 異常終了したコマンドの出力 (nonzero) も、正常終了したのに壊れている出力
+# (garbage) も成功にしないこと。成功にすると元ファイルがゴミ箱へ行く。
+case_broken_output_is_not_success() {
+	local row cmd input fmt ext kind d out before
+	# <失敗させるコマンド> <入力> <出力形式> <出力の拡張子>
+	# base.heic は sips の中間変換、base.png → avif / jpeg は sips の直接書き出し
+	for row in "cwebp base.png webp webp" "cwebp base.heic webp webp" \
+		"gif2webp base.gif webp webp" "sips base.heic webp webp" \
+		"sips base.png avif avif" "sips base.png jpeg jpg" "sips base.jpg png png"; do
+		# shellcheck disable=SC2086
+		set -- $row
+		cmd=$1 input=$2 fmt=$3 ext=$4
+		for kind in nonzero garbage; do
+			d="$case_dir/$cmd-$input-$fmt-$kind"
+			mkdir -p "$d/in"
+			cp "$assets/$input" "$d/in/$input"
+			# 既にある同名のファイル。失敗の片付けで巻き込んではいけない。
+			echo "existing" >"$d/in/base.$ext"
+			before=$(md5 -q "$d/in/$input")
+			make_encoder_stub "$d/bin" "$cmd" "$kind"
+			out=$(PATH="$d/bin:$PATH" "$conv" "$d/in/$input" 85 "$fmt" 2>/dev/null)
+			assert_prefix "FAIL:" "$out" "[$cmd ${input}→$fmt $kind]"
+			assert_eq "$before" "$(md5 -q "$d/in/$input")" "[$cmd ${input}→$fmt $kind] 元ファイル"
+			assert_eq "existing" "$(cat "$d/in/base.$ext")" "[$cmd ${input}→$fmt $kind] 既存の同名ファイル"
+			assert_dir_exactly "$d/in" "$input" "base.$ext"
+		done
+	done
+}
+
+# 出力先への mv が途中で失敗した場合 (別のファイルシステムへの copy など)。
+# 途中で切れた JPEG は sips -g では正常に見えるので、mv の失敗を見て弾くしかない。
+case_truncated_by_failed_mv() {
+	setup base.png
+	mkdir -p "$case_dir/bin"
+	cat >"$case_dir/bin/mv" <<'STUB'
+#!/bin/bash
+dest="${!#}"
+head -c "$(($(wc -c <"$2") / 2))" "$2" >"$dest"
+exit 1
+STUB
+	chmod +x "$case_dir/bin/mv"
+	local out
+	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$case_dir/base.png" 85 jpeg 2>/dev/null)
+	assert_eq "FAIL:出力を書き込めない" "$out" "mv の失敗"
+	assert_dir_exactly "$case_dir" base.png bin
+}
+
+# 動く GIF が動く WebP になり、出力の検証で誤って弾かれないこと。
+# 素材は 1x1・2 コマの GIF をその場で書き出す (sips は 1 コマしか作れない)。
+case_animated_gif_to_webp() {
+	mkdir -p "$case_dir"
+	{
+		printf 'GIF89a\1\0\1\0\200\0\0\0\0\0\377\377\377'
+		printf '\41\371\4\0\12\0\0\0\54\0\0\0\0\1\0\1\0\0\2\2\104\1\0'
+		printf '\41\371\4\0\12\0\0\0\54\0\0\0\0\1\0\1\0\0\2\2\114\1\0'
+		printf '\73'
+	} >"$case_dir/anim.gif"
+	assert_eq "$case_dir/anim.webp" "$("$conv" "$case_dir/anim.gif" 85)" "出力パス"
+	assert_eq "2" "$(webpmux -info "$case_dir/anim.webp" 2>/dev/null |
+		awk -F': ' '/Number of frames/ {print $2}')" "フレーム数"
+}
+
+# パスに sips の表示と同じ文字列が入っていても、読めない出力を成功と誤認しないこと
+case_broken_output_with_misleading_path() {
+	local d="$case_dir/  format: webp" out
+	mkdir -p "$d"
+	cp "$assets/base.png" "$d/  pixelWidth: 9.png"
+	out=$("$conv" "$d/  pixelWidth: 9.png" 85)
+	assert_eq "$d/  pixelWidth: 9.webp" "$out" "(前提) 正常なら変換できる"
+	make_encoder_stub "$case_dir/bin" cwebp garbage
+	out=$(PATH="$case_dir/bin:$PATH" "$conv" "$d/  pixelWidth: 9.png" 85 2>/dev/null)
+	assert_prefix "FAIL:" "$out" "壊れた出力"
+	assert_dir_exactly "$d" "  pixelWidth: 9.png" "  pixelWidth: 9.webp"
 }
 
 # 同じ出力名を狙う入力が同じディレクトリにある場合、採番で退避すること
@@ -603,6 +974,81 @@ case_run_summary_shape() {
 	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
 }
 
+# BYTES は変換できたファイルだけの合計。対象外・失敗・未処理のサイズは混ざらない。
+case_run_bytes_counts_only_converted() {
+	setup base.png base.webp
+	local out want
+	out="$case_dir/out.txt"
+	cp "$assets/base.jpg" "$case_dir/日本 語.jpg"
+	echo bad >"$case_dir/broken.png"
+	mklist "$case_dir/in.list" "$case_dir/base.png" "$case_dir/日本 語.jpg" \
+		"$case_dir/base.webp" "$case_dir/broken.png"
+	"$repo/run.sh" "$case_dir/in.list" 85 0 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "2" "$(sum "$out" CONVERTED)" "(前提) 変換できた件数"
+	# base.webp は入力にもあるので、base.png の出力は base-1.webp になる
+	want="$(($(stat -f %z "$case_dir/base.png") + $(stat -f %z "$case_dir/日本 語.jpg")))"
+	want="$want"$'\t'"$(($(stat -f %z "$case_dir/base-1.webp") + $(stat -f %z "$case_dir/日本 語.webp")))"
+	assert_eq "BYTES"$'\t'"$want" "$(grep '^BYTES' "$out")" "BYTES 行"
+}
+
+# 一部でもサイズを取れなければ BYTES を出さない。件数と LIST には影響しないこと。
+case_run_bytes_omitted_when_unreadable() {
+	mkdir -p "$case_dir/bin" "$case_dir/src"
+	local out
+	out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	# b だけ、変換後に元ファイルが消えるスタブ
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+echo made >"${1%.*}.webp"
+case "$1" in */b.png) rm -f "$1" ;; esac
+echo "${1%.*}.webp"
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	cp "$assets/base.png" "$case_dir/src/a.png"
+	cp "$assets/base.png" "$case_dir/src/b.png"
+	mklist "$case_dir/in.list" "$case_dir/src/a.png" "$case_dir/src/b.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "2" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "1" "$(sum_lines "$out" LIST)" "LIST は出る"
+	assert_eq "0" "$(sum_lines "$out" BYTES)" "BYTES は出ない"
+
+	# 3 GB (中身の無いスパースファイル)。合計が指数表記や負の数にならないこと。
+	dd if=/dev/zero of="$case_dir/src/a.png" bs=1 count=0 seek=3221225472 2>/dev/null
+	mklist "$case_dir/in.list" "$case_dir/src/a.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>>"$case_dir/err.txt"
+	assert_eq "BYTES"$'\t'"3221225472"$'\t'"5" "$(grep '^BYTES' "$out")" "大きなファイル"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
+}
+
+# 通知に出すサイズの文言。Dropvert.applescript のハンドラを直接呼ぶ。
+case_applescript_size_text() {
+	local got
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	got=$(osascript - "$case_dir/d.scpt" <<'OSA'
+on run argv
+	set d to load script POSIX file (item 1 of argv)
+	set r to {}
+	repeat with p in {{"48200000", "8400000"}, {"1000", "1123"}, {"1000", "1000"}, {"100000", "99999"}, {"999949", "999"}, {"999950", "999"}, {"100000000", "10"}, {"536870912", "5000000000"}, {"5000000000", "700000000000"}, {"100", "100000"}, {"0", "5"}, {"x", "5"}}
+		set end of r to d's sizeText(item 1 of p, item 2 of p)
+	end repeat
+	set AppleScript's text item delimiters to linefeed
+	return r as text
+end run
+OSA
+	)
+	assert_eq "48.2 MB → 8.4 MB（82.6%削減）
+1.0 KB → 1.1 KB（12.3%増加）
+1.0 KB → 1.0 KB（増減なし）
+100.0 KB → 100.0 KB（増減なし）
+999.9 KB → 999 B（99.9%削減）
+1.0 MB → 999 B（99.9%削減）
+100.0 MB → 10 B（99.9%削減）
+536.9 MB → 5.0 GB（831.3%増加）
+5.0 GB → 700.0 GB（13900%増加）
+100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
+}
+
 # 成功が 0 件なら LIST 行そのものが出ないこと
 case_run_no_success_no_list() {
 	setup base.webp
@@ -613,6 +1059,7 @@ case_run_no_success_no_list() {
 	assert_eq "0" "$(sum "$out" CONVERTED)" "変換できた件数"
 	assert_eq "1" "$(sum "$out" SKIPPED)" "対象外の件数"
 	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
+	assert_eq "0" "$(sum_lines "$out" BYTES)" "BYTES は出ない"
 	assert_summary_only "$out"
 }
 
@@ -773,6 +1220,9 @@ STUB
 	# 未着手は変換されない。スタブが作った出力の数が CONVERTED と一致する。
 	outputs=$(find "$case_dir/src" -name '*.webp' | grep -c . || true)
 	assert_eq "$converted" "$outputs" "変換された件数 = 生成された出力の数"
+	# 中断しても、サイズは変換できた分だけの合計になる (スタブの出力は 5 バイト)
+	assert_eq "BYTES"$'\t'"$((converted * $(stat -f %z "$assets/base.png")))"$'\t'"$((converted * 5))" \
+		"$(grep '^BYTES' "$out")" "BYTES は変換できた分だけ"
 	# 件数は NUL の数で数える。空白を含む名前でも狂わない。
 	assert_eq "$converted" "$(nul_lines "$(sum "$out" LIST)" | grep -c . || true)" \
 		"LIST の件数 = CONVERTED"
@@ -794,11 +1244,9 @@ case_run_parallel_matches_sequential() {
 		"$repo/run.sh" "$d/in.list" 85 "$par" "$d/wd" >"$d/out.txt" 2>/dev/null
 		# TMP と LIST はパスが毎回変わるので、値ではなく件数だけを見る。
 		# FAIL は理由まで比べる (並列のときだけ理由が変わる退行を捕まえる)。
-		# 理由には入力の絶対パスが入っていて p1 / p0 で必ず食い違うので、
-		# ディレクトリの部分だけ落としてから比べる。
 		s=$(grep -E '^(CONVERTED|SKIPPED|UNPROCESSED)'$'\t' "$d/out.txt" | sort)
 		s="$s
-$(awk -F'\t' '$1 == "FAIL" {gsub(/\/[^ ]*\//, "", $3); print $1 "\t" $2 "\t" $3}' "$d/out.txt" | sort)
+$(awk -F'\t' '$1 == "FAIL"' "$d/out.txt" | sort)
 LIST:$(nul_paths "$(sum "$d/out.txt" LIST)" basename)"
 		if [ "$par" = "1" ]; then summary1=$s; else summary0=$s; fi
 	done
@@ -861,6 +1309,155 @@ case_run_rename_contract() {
 		"リネーム先は元ファイルと同じ名前で拡張子だけ小文字"
 }
 
+# 名前が拡張子だけ (.png) のファイルを同じ形式のまま余白だけ削った場合も、
+# ゴミ箱へ移したあとで元の名前に戻せること
+case_run_rename_dotfile() {
+	local out="$case_dir/out.txt"
+	mkdir -p "$case_dir"
+	make_trim_sandbox "$case_dir/bin"
+	cp "$assets/base.png" "$case_dir/.png"
+	mklist "$case_dir/in.list" "$case_dir/.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" png 1 >"$out" 2>/dev/null
+	assert_eq "$case_dir/.png.png"$'\n'"$case_dir/.png" \
+		"$(nul_lines "$(sum "$out" RENAME)")" "RENAME の中身"
+	assert_eq "$case_dir/.png" "$(nul_lines "$(sum "$out" LIST)")" "LIST の中身"
+}
+
+# フォルダは AppleScript から末尾 / 付きで渡ってくる。ファイル名を / で
+# 切り出すだけだと空になり、失敗アラートに何が失敗したのか出なくなる。
+case_run_folder_with_trailing_slash() {
+	mkdir -p "$case_dir/フォルダ v1.0"
+	local out
+	out="$case_dir/out.txt"
+	local want="FAIL"$'\t'"フォルダ v1.0"$'\t'"フォルダはスキップ"
+	mklist "$case_dir/in.list" "$case_dir/フォルダ v1.0/" "$case_dir/フォルダ v1.0//"
+	"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "$want"$'\n'"$want" "$(grep '^FAIL' "$out")" "FAIL 行にフォルダ名が入る"
+	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
+}
+
+# 結果を読めなかったファイルに、1 つ前のファイルの結果が流用されないこと。
+# 流用されると、変換に失敗した元ファイルが成功扱いで LIST に載り、削除される。
+case_run_result_does_not_leak() {
+	mkdir -p "$case_dir/bin" "$case_dir/src"
+	local out list
+	out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	# b だけ何も返さずに終わるスタブ
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+case "$1" in */b.png) exit 0 ;; esac
+echo made >"${1%.*}.webp"
+echo "${1%.*}.webp"
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	for name in a b c; do cp "$assets/base.png" "$case_dir/src/$name.png"; done
+	mklist "$case_dir/in.list" "$case_dir/src/a.png" "$case_dir/src/b.png" "$case_dir/src/c.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "2" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "FAIL"$'\t'"b.png"$'\t'"変換プロセスが異常終了" "$(grep '^FAIL' "$out")" "FAIL 行"
+	list=$(sum "$out" LIST)
+	assert_eq "a.png c.png " "$(nul_paths "$list" basename)" "LIST に失敗したファイルが載らない"
+
+	# 入力パスの側を読めなくなった場合。結果だけは成功を返しているので、
+	# 1 つ前の入力パスが残っていると a.png が 2 回 LIST に載る。
+	cat >"$case_dir/bin/convert.sh" <<STUB
+#!/bin/bash
+case "\$1" in */b.png) rm -f "$case_dir/wd2/inputs/0002" ;; esac
+echo made >"\${1%.*}.webp"
+echo "\${1%.*}.webp"
+STUB
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "2" "$(sum "$out" CONVERTED)" "[inputs 欠落] 変換できた件数"
+	assert_eq "FAIL"$'\t'"-"$'\t'"入力パスを読めない" "$(grep '^FAIL' "$out")" "[inputs 欠落] FAIL 行"
+	assert_eq "a.png c.png " "$(nul_paths "$(sum "$out" LIST)" basename)" "[inputs 欠落] LIST の中身"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "[inputs 欠落] stderr に何も出ない"
+}
+
+# 理由にタブが入っていても FAIL 行が 3 列のままであること
+case_run_tab_in_reason() {
+	mkdir -p "$case_dir/bin"
+	setup base.png
+	local out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	printf '#!/bin/sh\nprintf "FAIL:a\\tb\\n"\n' >"$case_dir/bin/convert.sh"
+	chmod +x "$case_dir/bin/convert.sh"
+	mklist "$case_dir/in.list" "$case_dir/base.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "FAIL"$'\t'"base.png"$'\t'"a b" "$(grep '^FAIL' "$out")" "FAIL 行"
+}
+
+# 理由が空の FAIL: でも、失敗として数えること。数え落とすと、変換できていない
+# ファイルがどこにも報告されない。
+case_run_empty_reason() {
+	mkdir -p "$case_dir/bin"
+	setup base.png
+	local out="$case_dir/out.txt"
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	printf '#!/bin/sh\necho FAIL:\n' >"$case_dir/bin/convert.sh"
+	chmod +x "$case_dir/bin/convert.sh"
+	mklist "$case_dir/in.list" "$case_dir/base.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "FAIL"$'\t'"base.png"$'\t'"変換失敗" "$(grep '^FAIL' "$out")" "FAIL 行"
+	assert_eq "0" "$(sum "$out" CONVERTED)" "変換できた件数"
+	assert_eq "0" "$(sum_lines "$out" LIST)" "LIST は出ない"
+}
+
+# 同じ形式のまま余白だけ削る経路の失敗。出力は元ファイルの隣に "-1" 付きで
+# 作られ、成功ならリネームで元の名前に置き換わる。失敗時にどちらも起きないこと。
+case_run_broken_trim_keeps_original() {
+	local kind out before d
+	out="$case_dir/out.txt"
+	for kind in nonzero garbage; do
+		d="$case_dir/$kind"
+		mkdir -p "$d"
+		cp "$assets/base.webp" "$d/base.webp"
+		before=$(md5 -q "$d/base.webp")
+		make_trim_sandbox "$case_dir/sandbox-$kind"
+		make_encoder_stub "$case_dir/bin-$kind" cwebp "$kind"
+		mklist "$case_dir/in.list" "$d/base.webp"
+		PATH="$case_dir/bin-$kind:$PATH" "$case_dir/sandbox-$kind/run.sh" \
+			"$case_dir/in.list" 85 1 "$case_dir/wd-$kind" webp 1 >"$out" 2>/dev/null
+		assert_eq "1" "$(sum_lines "$out" FAIL)" "[$kind] FAIL は 1 行 (SKIP ではない)"
+		assert_eq "0" "$(sum_lines "$out" LIST)" "[$kind] LIST は出ない"
+		assert_eq "0" "$(sum_lines "$out" RENAME)" "[$kind] RENAME は出ない"
+		assert_eq "$before" "$(md5 -q "$d/base.webp")" "[$kind] 元ファイル"
+		assert_dir_exactly "$d" base.webp
+	done
+}
+
+# 拡張子の無い "webp" という名前は、同じ形式の入力ではない。元ファイルが
+# 出力名 (webp.webp) を占有していないので、リネームを頼んではいけない。
+case_run_no_rename_without_extension() {
+	setup base.png
+	local out="$case_dir/out.txt"
+	make_trim_sandbox "$case_dir/bin"
+	cp "$assets/base.webp" "$case_dir/webp"
+	: >"$case_dir/webp.webp"
+	echo webp >"$case_dir/in.list"
+	(cd "$case_dir" && ./bin/run.sh in.list 85 1 "$case_dir/wd" webp 1) >"$out" 2>/dev/null
+	assert_eq "1" "$(sum "$out" CONVERTED)" "(前提) 変換される"
+	assert_eq "0" "$(sum_lines "$out" RENAME)" "RENAME は出ない"
+}
+
+# 壊れた出力になった元ファイルが LIST に載らないこと (載るとゴミ箱へ送られる)
+case_run_broken_output_not_in_list() {
+	local kind out
+	out="$case_dir/out.txt"
+	for kind in nonzero garbage; do
+		mkdir -p "$case_dir/$kind"
+		cp "$assets/base.png" "$case_dir/$kind/a.png"
+		cp "$assets/base.gif" "$case_dir/$kind/b.gif"
+		make_encoder_stub "$case_dir/bin-$kind" cwebp "$kind"
+		mklist "$case_dir/in.list" "$case_dir/$kind/a.png" "$case_dir/$kind/b.gif"
+		PATH="$case_dir/bin-$kind:$PATH" "$repo/run.sh" "$case_dir/in.list" 85 0 "$case_dir/wd-$kind" >"$out" 2>/dev/null
+		assert_eq "1" "$(sum "$out" CONVERTED)" "[$kind] 変換できた件数"
+		assert_eq "1" "$(sum_lines "$out" FAIL)" "[$kind] FAIL は 1 行"
+		assert_eq "b.gif " "$(nul_paths "$(sum "$out" LIST)" basename)" "[$kind] LIST の中身"
+		assert_dir_exactly "$case_dir/$kind" a.png b.gif b.webp
+	done
+}
+
 # 元ファイルをゴミ箱へ送る前の最後の砦。convert.sh が異常終了したり、
 # 検証をすり抜けた 0 バイトの出力を返したりしたときに、run.sh が
 # それを「変換成功」と数えて LIST に載せてしまうと元ファイルが失われる。
@@ -909,6 +1506,7 @@ cases=(
 	case_tiff_to_webp
 	case_gif_to_webp
 	case_heic_to_webp
+	case_relative_and_dotted_paths
 	case_output_avif
 	case_output_jpeg
 	case_output_png
@@ -917,16 +1515,34 @@ cases=(
 	case_quality_invalid
 	case_skip_same_format
 	case_animated_webp_is_skipped
+	case_orientation_is_applied
+	case_orientation_with_trim
+	case_orientation_truncated_input
+	case_orientation_failure
+	case_orientation_none
+	case_input_truncated
+	case_input_inspection_unexpected
 	case_unknown_format
 	case_bad_arguments
 	case_folder_is_rejected
 	case_broken_file_leaves_nothing
+	case_reason_unreadable
+	case_reason_too_large
+	case_reason_encoder_failure
+	case_dotfile_name
 	case_tricky_file_names
+	case_broken_output_is_not_success
+	case_truncated_by_failed_mv
+	case_animated_gif_to_webp
+	case_broken_output_with_misleading_path
 	case_output_name_collision
 	case_parallel_same_input
 	case_trim_flag_without_binary
 	case_readonly_directory
 	case_run_summary_shape
+	case_run_bytes_counts_only_converted
+	case_run_bytes_omitted_when_unreadable
+	case_applescript_size_text
 	case_run_no_success_no_list
 	case_run_workdir_contract
 	case_run_exit_is_always_created
@@ -937,6 +1553,14 @@ cases=(
 	case_run_parallel_matches_sequential
 	case_run_tricky_file_names
 	case_run_rename_contract
+	case_run_rename_dotfile
+	case_run_folder_with_trailing_slash
+	case_run_result_does_not_leak
+	case_run_tab_in_reason
+	case_run_empty_reason
+	case_run_no_rename_without_extension
+	case_run_broken_output_not_in_list
+	case_run_broken_trim_keeps_original
 	case_run_guards_before_delete
 )
 

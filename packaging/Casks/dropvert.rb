@@ -10,6 +10,7 @@
 # 「開発元を確認できないため開けません」になる。ad-hoc 署名は公証の代わりにならない。
 #
 # version は VERSION ファイルと必ず一致させること。ズレていたら lint.sh が落ちる。
+# 書き換えたら tests/cask.sh で実際にインストールできることを確かめる。
 #
 # リリース時の手順は README の「リリース」節を参照。sha256 はタグの tarball から
 # 取得する:
@@ -19,36 +20,28 @@ cask "dropvert" do
   version "0.1.0"
   sha256 "REPLACE_WITH_SHA256"
 
-  url "https://github.com/Suemura/dropvert/archive/refs/tags/v#{version}.tar.gz",
-      verified: "github.com/Suemura/dropvert/"
+  url "https://github.com/Suemura/dropvert/archive/refs/tags/v#{version}.tar.gz"
   name "Dropvert"
-  desc "Drag-and-drop image converter for macOS"
+  desc "Drag-and-drop image converter"
   homepage "https://github.com/Suemura/dropvert"
 
-  # cwebp / gif2webp。WebP 出力に必要（他の形式は sips だけで動く）。
-  depends_on formula: "webp"
+  depends_on arch: :arm64
+  depends_on macos: :sequoia
 
   # 展開したソースをその場でビルドし、成果物を app artifact として渡す。
-  # installer script: ではなく preflight + app にしているのは、artifact を
+  # installer script: ではなく preflight_steps + app にしているのは、artifact を
   # 持たない形にすると brew uninstall がアプリを消せなくなるため。
-  preflight do
-    system_command "#{staged_path}/build.sh",
-                   args: [staged_path.to_s],
-                   print_stdout: true
+  # GitHub の tarball は先頭に「dropvert-<版>」のフォルダを持ち、Homebrew は
+  # それを剥がさない。network_access は build.sh が WebP ツールを取得するため。
+  preflight_steps do
+    run "dropvert-#{version}/build.sh",
+        base:           :staged_path,
+        args:           ["{{staged_path}}"],
+        network_access: true,
+        print_stdout:   true
   end
 
   app "Dropvert.app"
 
-  zap trash: [
-    "~/Library/Preferences/io.github.suemura.dropvert.plist",
-  ]
-
-  caveats <<~EOS
-    ビルドに swiftc（Xcode Command Line Tools）が必要です。未インストールの場合:
-      xcode-select --install
-
-    ad-hoc 署名のアプリのため、初回起動が Gatekeeper に阻まれる場合があります。
-    その場合は次でインストールし直してください:
-      brew install --cask --no-quarantine suemura/tap/dropvert
-  EOS
+  zap trash: "~/Library/Preferences/io.github.suemura.dropvert.plist"
 end

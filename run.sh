@@ -15,6 +15,8 @@
 #   UNPROCESSED<TAB><件数>                必ず 1 行。cancel で着手しなかったもの
 #   LIST<TAB><パス>                       成功が 1 件以上のときのみ。成功した「元ファイル」の
 #                                         パスを NUL 区切りで並べたファイル
+#   BYTES<TAB><変換前><TAB><変換後>       成功したファイルの合計サイズ (バイト)。成功が 1 件以上
+#                                         あり、全件のサイズを取れたときのみ。通知の表示用
 #   RENAME<TAB><パス>                     リネーム対象が 1 件以上のときのみ。「出力パス」と
 #                                         「リネーム先」のペアを NUL 区切りで並べたファイル。
 #                                         元ファイルが出力名を占有していた場合 (同じ形式のまま
@@ -86,7 +88,8 @@ total=0
 while IFS= read -r line || [ -n "$line" ]; do
 	[ -z "$line" ] && continue
 	total=$((total + 1))
-	printf '%s' "$line" >"$tmp/inputs/$(printf '%04d' "$total")"
+	printf -v idx '%04d' "$total"
+	printf '%s' "$line" >"$tmp/inputs/$idx"
 done <"$listfile"
 
 if [ "$total" -eq 0 ]; then
@@ -104,36 +107,48 @@ fi
 # 意図的（親シェルで展開させない）。SC2016 はその指摘なので無効化する。
 # shellcheck disable=SC2016
 seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
-	idx=$(printf "%04d" "$1")
+	printf -v idx "%04d" "$1"
 	if [ -e "$2/cancel" ]; then
 		printf "CANCELLED" >"$2/parts/$idx"
 	else
-		src=$(cat "$2/inputs/$idx")
+		src=""
+		IFS= read -r src <"$2/inputs/$idx"
 		"$3" "$src" "$4" "$5" "$6" >"$2/parts/$idx" 2>/dev/null
 	fi
-	mv -f "$2/parts/$idx" "$2/results/$idx"
+	exec mv -f "$2/parts/$idx" "$2/results/$idx"
 ' _ {} "$tmp" "$converter" "$q" "$fmt" "$trim"
 
-# 集約は逐次で行う（競合の余地をなくす）
+# 集約は逐次で行う（競合の余地をなくす）。
+# 1 件ごとに外部コマンドを起動すると、小さい画像では変換そのものより集約の方が
+# 長くかかる。ここは bash の組み込みだけで済ませること。
 converted=0
 skipped=0
 unprocessed=0
 renames=0
 succlist="$tmp/succeeded.list"
+outlist="$tmp/outputs.list"
 renlist="$tmp/rename.list"
 : >"$succlist"
+: >"$outlist"
 : >"$renlist"
 
 i=1
 while [ "$i" -le "$total" ]; do
-	idx=$(printf '%04d' "$i")
+	printf -v idx '%04d' "$i"
 	i=$((i + 1))
-	src=$(cat "$tmp/inputs/$idx")
+	# 必ず空に戻してから読む。読めなかったときに 1 つ前のファイルの値が残ると、
+	# 別の入力の結果と取り違えて、失敗したファイルを削除する事故になる。
+	# (read は末尾に改行が無いと 1 を返すが、値は入っているので終了コードは見ない)
+	src=""
 	res=""
-	[ -f "$tmp/results/$idx" ] && res=$(head -1 "$tmp/results/$idx")
+	IFS= read -r src 2>/dev/null <"$tmp/inputs/$idx"
+	[ -f "$tmp/results/$idx" ] && IFS= read -r res <"$tmp/results/$idx"
 
 	reason=""
-	if [ -z "$res" ]; then
+	if [ -z "$src" ]; then
+		# どのファイルの結果か分からないものを成功に数えない
+		reason="入力パスを読めない"
+	elif [ -z "$res" ]; then
 		reason="変換プロセスが異常終了"
 	elif [ "$res" = "SKIP" ]; then
 		skipped=$((skipped + 1))
@@ -141,12 +156,15 @@ while [ "$i" -le "$total" ]; do
 		unprocessed=$((unprocessed + 1))
 	elif [ "${res#FAIL:}" != "$res" ]; then
 		reason="${res#FAIL:}"
+		# 理由が空でも失敗として数える (下の出力は reason の有無で決まる)
+		[ -n "$reason" ] || reason="変換失敗"
 	elif [ ! -s "$res" ]; then
 		# convert.sh は検証済みのパスしか返さないが、削除の直前なので念のため再確認する
 		reason="出力ファイルを確認できない"
 	else
 		converted=$((converted + 1))
 		printf '%s\0' "$src" >>"$succlist"
+		printf '%s\0' "$res" >>"$outlist"
 
 		# 元ファイル自身が出力名を占有していた場合 (同じ形式のまま余白だけ削った
 		# ときなど)、採番されて "-1" が付いている。元ファイルをゴミ箱へ移したあとなら
@@ -155,21 +173,38 @@ while [ "$i" -le "$total" ]; do
 		# 宛先は「元ファイルと同じ場所・同じ名前・出力の拡張子」に限る。無関係な
 		# 既存ファイルを踏まないよう、それが元ファイル自身を指すときだけ渡す。
 		# 拡張子の綴りだけが違う場合 (a.JPG → a.jpg) も同じ扱いにしたいので、
-		# 比較は小文字に揃えて行う。
-		outext="$(basename "$res")"
-		outext="${outext##*.}"
+		# 大文字小文字を無視して比べる。target は src の拡張子を差し替えただけで、
+		# それより前は必ず同じなので、比べるのは拡張子だけでよい。ドットの無い
+		# パスは ${src##*.} が全体を返すので、先に除く。
+		outext="${res##*.}"
 		target="${src%.*}.$outext"
-		if [ "$target" != "$res" ] &&
-			[ "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" ]; then
+		sameext=0
+		shopt -s nocasematch
+		[[ "$src" == *.* && "${src##*.}" == "$outext" ]] && sameext=1
+		shopt -u nocasematch
+		if [ "$target" != "$res" ] && [ "$sameext" = "1" ]; then
 			printf '%s\0%s\0' "$res" "$target" >>"$renlist"
 			renames=$((renames + 1))
 		fi
 	fi
 
 	if [ -n "$reason" ]; then
-		printf 'FAIL\t%s\t%s\n' "$(basename "$src")" "$(printf '%s' "$reason" | tr '\t' ' ')"
+		# フォルダは末尾に / が付いて渡ってくる。落としてから名前を取らないと空になる。
+		base="$src"
+		while [ "${base%/}" != "$base" ]; do base="${base%/}"; done
+		base="${base##*/}"
+		printf 'FAIL\t%s\t%s\n' "${base:--}" "${reason//$'\t'/ }"
 	fi
 done
+
+# NUL 区切りのリストに並んだファイルの合計バイト数。1 件でもサイズを取れなければ
+# 何も出さない (欠けた合計から削減率を出すと、もっともらしい嘘になる)。
+# 1 件ごとに stat を起動すると集約が遅くなるので、xargs でまとめて渡す。
+total_bytes() {
+	# <NUL 区切りのファイル> <件数>
+	/usr/bin/xargs -0 /usr/bin/stat -L -f %z -- <"$1" 2>/dev/null |
+		/usr/bin/awk -v want="$2" '{sum += $1; n++} END {if (n == want) printf "%.0f", sum}'
+}
 
 printf 'CONVERTED\t%s\n' "$converted"
 printf 'SKIPPED\t%s\n' "$skipped"
@@ -179,4 +214,12 @@ if [ "$renames" -gt 0 ]; then
 fi
 if [ "$converted" -gt 0 ]; then
 	printf 'LIST\t%s\n' "$succlist"
+
+	# 表示のためだけの値なので、呼び出し側が後始末に使う行をすべて出してから計算する。
+	# 元ファイルはまだ動いていない (ゴミ箱へ移すのは呼び出し側) ので、ここで測れる。
+	before=$(total_bytes "$succlist" "$converted")
+	after=$(total_bytes "$outlist" "$converted")
+	if [ -n "$before" ] && [ -n "$after" ]; then
+		printf 'BYTES\t%s\t%s\n' "$before" "$after"
+	fi
 fi

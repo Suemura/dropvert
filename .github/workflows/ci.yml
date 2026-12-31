@@ -87,3 +87,13 @@ jobs:
             fi
           done
           echo "バージョン: $expected"
+
+      # ランナーには Homebrew の webp も入っているが、このテストは PATH を絞って
+      # 同梱版だけで変換できることを見る。
+      - name: 同梱の WebP ツール
+        run: ./tests/bundle.sh "$RUNNER_TEMP/out/Dropvert.app"
+
+      # cask は書き方が正しくても、Homebrew の sandbox の中でビルドできるとは
+      # 限らない。実際に入れて確かめる。
+      - name: Homebrew cask
+        run: ./tests/cask.sh

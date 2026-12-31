@@ -4,21 +4,31 @@
 #   出力形式: webp (既定) / avif / jpeg / png
 #   余白トリム: 1 で単色余白を切り落とす / 0 (既定) でそのまま
 #   出力(stdout): 成功=生成したファイルのパス / 対象外=SKIP / 失敗=FAIL:理由
+#   理由は決まった日本語だけで、パスやツールの出力は含めない (ツールの出力は stderr へ)
 # 元ファイルの削除は呼び出し側(droplet)が担当する。
 set -u
 
 src="${1:-}"
 q="${2:-85}"
-fmt=$(printf '%s' "${3:-webp}" | tr '[:upper:]' '[:lower:]')
+fmt="${3:-webp}"
 trim="${4:-0}"
 case "$trim" in
 1) ;;
 *) trim=0 ;;
 esac
 
+# このスクリプトはファイルの数だけ起動されるので、小さい画像では外部コマンドの
+# 起動がそのまま待ち時間になる。文字列の加工はシェルの展開で済ませ、tr は
+# 大文字が含まれるときだけ呼ぶ (bash 3.2 には小文字化の展開 ${v,,} が無い)。
+case "$fmt" in
+*[[:upper:]]*) fmt=$(printf '%s' "$fmt" | tr '[:upper:]' '[:lower:]') ;;
+esac
+
 # 余白を測る Trim は同じディレクトリに置かれている (bundle では Resources/)。
-here=$(cd "$(dirname "$0")" && pwd)
-trimbin="$here/Trim"
+case "$0" in
+*/*) trimbin="${0%/*}/Trim" ;;
+*) trimbin="./Trim" ;;
+esac
 
 if [ -z "$src" ]; then
 	echo "FAIL:引数なし"
@@ -34,10 +44,12 @@ if [ ! -f "$src" ]; then
 fi
 
 # 品質の防御。呼び出し側の検証をすり抜けても既定値で動かす。
+# 数値として比べず、通す綴りを並べる。桁あふれした数は [ -gt ] がエラーになって
+# 素通りし、"0100" のような先頭ゼロは後段の "100" との比較をすり抜ける。
+# [0-9] と書かないのは、日本語のロケールで全角の数字にも一致するため。
 case "$q" in
-lossless) ;;
-'' | *[!0-9]*) q=85 ;;
-*) [ "$q" -gt 100 ] && q=85 ;;
+lossless | [0123456789] | [123456789][0123456789] | 100) ;;
+*) q=85 ;;
 esac
 
 # 出力形式ごとの取り決め:
@@ -68,10 +80,25 @@ png)
 	;;
 esac
 
-dir=$(dirname "$src")
-base=$(basename "$src")
+# dirname / basename の代わり。ここに来るのは実在する通常ファイルだけなので、
+# 末尾が / のパスは考えなくてよい。
+case "$src" in
+*/*)
+	dir="${src%/*}"
+	while [ "${dir%/}" != "$dir" ]; do dir="${dir%/}"; done
+	[ -n "$dir" ] || dir="/"
+	;;
+*) dir="." ;;
+esac
+base="${src##*/}"
 name="${base%.*}"
-ext=$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')
+# ".png" のように拡張子しか無い名前。空のままだと出力が ".webp" になり、
+# 何を変換したものか分からなくなる。
+[ -n "$name" ] || name="$base"
+ext="${base##*.}"
+case "$ext" in
+*[[:upper:]]*) ext=$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]') ;;
+esac
 
 # 出力形式と同じ形式の入力。変換しても意味がないので原則スキップするが、
 # 余白トリムが有効で削れる余白があるときだけ、切り出しのために再エンコードする。
@@ -106,11 +133,11 @@ if [ "$sameformat" = "1" ] && [ "$ext" = "webp" ] && is_animated_webp "$src"; th
 fi
 
 # 余白の測定。切り出しそのものは後段のエンコーダ (cwebp / sips) に任せるので、
-# ここで作るのは渡すオプションだけ。中間ファイルは作らない。
+# ここで作るのは渡すオプションだけ。
 #
 # トリムできない事情 (Trim が無い・読めない形式・余白なし・矩形が不正) は
 # すべて「オプションを付けない」に倒す。変換の失敗には昇格させないので、
-# 呼び出し側から見た契約は何も変わらない。
+# 呼び出し側から見た契約は何も変わらない。(下の --inspect は別で、失敗にする)
 #
 # 出力名を noclobber で予約する前に済ませる。予約したまま外部プロセスの終了を
 # 待つ時間を作らない。Trim は元ファイルを読むだけで副作用がない。
@@ -163,15 +190,90 @@ if [ ! -w "$dir" ]; then
 	exit 0
 fi
 
+# 元の画像の検査。途中で切れた画像を変換しない。sips は欠けた部分を灰色などで
+# 埋めて成功を返すことが多く、そのまま進むと、欠けた出力と引き換えに元ファイルが
+# ゴミ箱へ行ってしまう。
+#
+# 形式の組み合わせによっては後段の cwebp や sips も弾くが、全部で行う。HEIC は
+# 切り出しを付けると弾かれなくなり、拡張子と中身が違うと通る経路も変わる。
+#
+# Trim が無ければ検査せずに変換する (スクリプトだけで使う場合)。あるのに想定外の
+# 答えなら変換しない。検査が効いていないことに気づけないまま進めないため。
+orientation=""
+if [ -x "$trimbin" ]; then
+	inspected=$("$trimbin" --inspect "$src" 2>/dev/null) || inspected=""
+	case "$inspected" in
+	[12345678]" OK") orientation="${inspected%% *}" ;;
+	[12345678]" TRUNCATED")
+		echo "FAIL:画像が途中で切れている"
+		exit 0
+		;;
+	*)
+		echo "FAIL:元の画像を確かめられない"
+		exit 0
+		;;
+	esac
+fi
+
+# EXIF の向き (Orientation)。カメラやスマートフォンの画像は、画素を回さずに
+# 「回して表示せよ」という印だけを付けていることが多い。
+#
+# JPEG と PNG への書き出しでは sips が印を引き継ぐので、何もしない (sips -r は
+# 印を消さないため、ここで回すと二重に回って表示される)。WebP と AVIF では印が
+# 失われるので、画素のほうを回す。
+#
+# 対象は、sips が印を無視して元の画素のまま展開すると確かめた形式に限る。RAW などは
+# 展開した時点で向きが直っていることがあり、もう一度回すと壊れる。
+turn=()
+case "$fmt" in
+webp | avif)
+	case "$ext" in
+	jpg | jpeg | jpe | png | tif | tiff | heic | heif | hif | webp) ;;
+	*) orientation="" ;;
+	esac
+	;;
+*) orientation="" ;;
+esac
+# 反転と回転を同時に渡したときの組み合わせは実測で決めた
+case "$orientation" in
+2) turn=(-f horizontal) ;;
+3) turn=(-r 180) ;;
+4) turn=(-f vertical) ;;
+5) turn=(-r 270 -f horizontal) ;;
+6) turn=(-r 90) ;;
+7) turn=(-r 90 -f horizontal) ;;
+8) turn=(-r 270) ;;
+esac
+
 tmpdir=""
 out=""
+verified=0
 cleanup() {
 	[ -n "$tmpdir" ] && rm -rf "$tmpdir"
-	# 名前を予約しただけで中身を書けなかった出力は残さない
-	if [ -n "$out" ] && [ -e "$out" ] && [ ! -s "$out" ]; then rm -f "$out"; fi
+	# 成功が確定していない出力は残さない。$out が入るのは下の予約に成功した
+	# あとだけなので、もともとあった同名のファイルを消すことはない。
+	if [ -n "$out" ] && [ "$verified" != "1" ]; then rm -f "$out"; fi
 	return 0
 }
 trap cleanup EXIT
+
+# 出力が対象の形式として読めるか。エンコーダが成功を返しても中身が壊れて
+# いれば、それを「変換成功」として元ファイルをゴミ箱へ送ることになる。
+#
+# sips -g は読めないファイルにも 0 を返し、寸法を <nil> と表示する。
+# 終了コードではなく表示された値を見ること。1 行目には出力のパスが入るので、
+# パスの中身と取り違えないよう行頭から照合する。
+#
+# 途中で切れた WebP はこれで分かる。JPEG / PNG / AVIF は先頭さえ読めれば寸法が
+# 出てしまうが、そちらは sips の終了コードを見てから mv しているので二重になる。
+is_readable_output() {
+	local info
+	info=$(sips -g format -g pixelWidth "$1" 2>/dev/null) || return 1
+	case "$info" in
+	*$'\n'"  format: $fmt"$'\n'"  pixelWidth: "[1-9]*) return 0 ;;
+	esac
+	return 1
+}
 
 # 出力名の衝突回避。
 # 並列実行では複数プロセスが同時に同じ名前を掴みうるため、noclobber で予約する。
@@ -194,11 +296,108 @@ while [ "$i" -le 999 ]; do
 	i=$((i + 1))
 done
 if [ -z "$out" ]; then
-	echo "FAIL:出力名を確保できない"
+	echo "FAIL:出力名を確保できない（空き容量の不足などが考えられる）"
 	exit 0
 fi
 
+# 外部コマンドの終了コードは必ず rc に受ける。途中まで書いて失敗すると、
+# 0 バイトでない壊れた出力が残るため、サイズだけでは成否を判断できない。
+#
+# err はツールの出力をそのまま受けるもので、利用者には見せない。原因が分かって
+# いるときだけ reason に文言を入れる。空なら末尾の failure_reason が決める。
 err=""
+reason=""
+rc=0
+
+# 失敗の理由を決まった文言から選ぶ。ツールの出力は英語でフルパスも混ざるので、
+# そのまま理由にしない。失敗したときだけ呼ぶので、外部コマンドを使ってよい。
+failure_reason() {
+	local info
+	if [ "$fmt" = "webp" ] && [ "$rc" -eq 127 ]; then
+		echo "cwebp が無い (brew install webp)"
+		return
+	fi
+	if [ ! -r "$src" ]; then
+		echo "読み取り権限なし"
+		return
+	fi
+	# sips -g は読めないファイルにも 0 を返すので、表示された寸法で判断する。
+	info=$(sips -g pixelWidth "$src" 2>/dev/null)
+	case "$info" in
+	*$'\n'"  pixelWidth: "[1-9]*) ;;
+	*)
+		echo "画像として読み込めない（壊れているか、対応していない形式）"
+		return
+		;;
+	esac
+	# err にはパスも入っている。名前に同じ文字列を含むファイルと取り違えないよう
+	# 行頭から照合する。2 つ目は gif2webp の書き方で、5 が BAD_DIMENSION を表す。
+	if [ "$fmt" = "webp" ]; then
+		case "$err" in
+		*$'\n'"Error code: "[0-9]*" (BAD_DIMENSION"* | "Error while adding frame #"*"WebPEncodingError: 5."*)
+			echo "WebP にできる大きさ（縦横 16383px まで）を超えている"
+			return
+			;;
+		esac
+	fi
+	# 中身が壊れていても、寸法が読める画像はここに来る。
+	echo "変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+}
+
+# 予約した出力は cleanup が消す
+fail_conversion() {
+	[ -n "$err" ] && printf '%s\n' "$err" >&2
+	echo "FAIL:${reason:-$(failure_reason)}"
+	exit 0
+}
+
+make_tmpdir() {
+	[ -n "$tmpdir" ] && return
+	if ! tmpdir=$(mktemp -d -t dropvert); then
+		rc=1
+		fail_conversion
+	fi
+}
+
+# 向きが付いた画像は、先に画素を回しておく。WebP と AVIF の書き出しでは向きの
+# 情報が捨てられるので、そのまま渡すと倒れた画像になる。
+#
+# エンコーダには in / inext を渡す。src は差し替えない (失敗の理由を調べるときに
+# 元ファイルを見るため)。
+in="$src"
+inext="$ext"
+if [ "${#turn[@]}" -gt 0 ]; then
+	make_tmpdir
+	# 回す前に、回転なしで全体を読ませて別のファイルにする。理由は 2 つ。
+	# - 途中で切れた画像を sips -r に直接渡すと、欠けた部分を灰色で埋めて成功を
+	#   返す。Trim の検査は構造だけなので、検査できない破損はここが頼りになる。
+	#   JPEG と PNG は sips が回転なしでも見逃すので、cwebp に読ませる
+	#   HEIC は PNG に書き出させること。TIFF の方が速いが、切れていても成功になる
+	# - 切り出しは回す前の座標なので、先に済ませる必要がある。1 回の sips に
+	#   両方を渡すと、切り出す位置がずれる
+	case "$fmt:$ext" in
+	webp:png | webp:jpg | webp:jpeg | webp:jpe)
+		in="$tmpdir/flat.webp"
+		err=$(cwebp -quiet -lossless -z 0 ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$in" 2>&1) || rc=$?
+		;;
+	*)
+		in="$tmpdir/flat.png"
+		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$in" 2>&1) || rc=1
+		;;
+	esac
+	cropwebp=()
+	cropsips=()
+	if [ "$rc" -eq 0 ] && [ -s "$in" ]; then
+		err=$(sips -s format png "${turn[@]}" "$in" --out "$tmpdir/upright.png" 2>&1) || rc=1
+		in="$tmpdir/upright.png"
+		inext="png"
+	fi
+	# 倒れたままの画像を成功にしない
+	if [ "$rc" -ne 0 ] || [ ! -s "$in" ]; then
+		fail_conversion
+	fi
+fi
+
 case "$fmt" in
 webp)
 	# WebP だけは sips が書き出せない (読み込み専用)。cwebp / gif2webp が担当する。
@@ -207,15 +406,15 @@ webp)
 	else
 		qflag=(-q "$q")
 	fi
-	case "$ext" in
+	case "$inext" in
 	png | jpg | jpeg | jpe)
-		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$src" -o "$out" 2>&1) || true
+		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$out" 2>&1) || rc=$?
 		;;
 	gif)
 		if command -v gif2webp >/dev/null 2>&1; then
-			err=$(gif2webp -quiet "${qflag[@]}" "$src" -o "$out" 2>&1) || true
+			err=$(gif2webp -quiet "${qflag[@]}" "$in" -o "$out" 2>&1) || rc=$?
 		else
-			err="gif2webp が無い (brew install webp)"
+			reason="gif2webp が無い (brew install webp)"
 		fi
 		;;
 	*)
@@ -226,17 +425,14 @@ webp)
 		# too large.")。sips を通せばタイルでもストリップでも読める。
 		#
 		# 切り出しは cwebp ではなく前段の sips に付ける。矩形は元ファイルを
-		# 測って得たものなので、それを読むツールに渡すのが確実で、中間変換が
-		# 向きを変えた場合でもずれた絵にならない。
-		tmpdir=$(mktemp -d -t dropvert)
-		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$tmpdir/mid.png" 2>&1) || true
-		if [ -s "$tmpdir/mid.png" ]; then
+		# 測って得たものなので、それを読むツールに渡すのが確実。
+		make_tmpdir
+		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$tmpdir/mid.png" 2>&1) || rc=$?
+		if [ "$rc" -eq 0 ] && [ -s "$tmpdir/mid.png" ]; then
 			# -metadata icc は中間変換でも要る。sips は ICC プロファイルを
 			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
 			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
-			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || true
-		else
-			err="未対応の画像形式"
+			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
 		fi
 		;;
 	esac
@@ -253,7 +449,6 @@ avif | jpeg | png)
 		# 失敗する (99 までは成功する)。可逆圧縮も無いので、最高品質は 99 で表す。
 		# sips には formatOptions lossless もあるが、実測では 99 よりずっと小さい
 		# ファイルになり可逆ではないため使わない。
-		# 数値比較 (-eq) は使わない。"050" のような先頭ゼロを 8 進数として解釈するため。
 		if [ "$q" = "lossless" ] || [ "$q" = "100" ]; then
 			q=99
 		fi
@@ -269,29 +464,28 @@ avif | jpeg | png)
 	# PNG はもともと可逆なので品質を渡さない (sips も無視する)。
 	# 予約した $out に直接書かせない。sips が途中で失敗すると壊れた非 0 バイトの
 	# ファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除しうる。
-	tmpdir=$(mktemp -d -t dropvert)
+	make_tmpdir
 	mid="$tmpdir/out.$outext"
-	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$src" --out "$mid" 2>&1); then
-		: # err には sips のエラーメッセージが入っている
+	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$mid" 2>&1); then
+		rc=1
 	elif [ ! -s "$mid" ]; then
-		# sips は成功したことになっているが出力が無い。err には成功時の標準出力
-		# (入力パスと出力パス) が入っているので、そのまま理由にすると紛らわしい。
-		err="未対応の画像形式"
+		# sips は成功したことになっているが出力が無い
+		rc=1
 	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
 	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
-	# 中途半端な出力が残る。サイズだけを見る後段の判定が「成功」と誤認して元ファイルを
-	# 削除しないよう、失敗したら予約したファイルごと消す。
+	# 中途半端な出力が残る。途中で切れた JPEG / PNG / AVIF は後段の
+	# is_readable_output を通ってしまうので、必ずここで失敗にする。
 	elif ! mv -f "$mid" "$out"; then
-		rm -f "$out"
-		err="出力を書き込めない"
+		rc=1
+		reason="出力を書き込めない"
 	fi
 	;;
 esac
 
-if [ ! -s "$out" ]; then
-	rm -f "$out"
-	echo "FAIL:$(printf '%s' "${err:-変換失敗}" | head -1)"
-	exit 0
+if [ "$rc" -ne 0 ] || [ ! -s "$out" ] || ! is_readable_output "$out"; then
+	fail_conversion
 fi
 
+# ここから先は cleanup が出力を消さない
+verified=1
 echo "$out"

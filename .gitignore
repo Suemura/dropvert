@@ -5,5 +5,8 @@
 # リポジトリ直下に置くことになるローカルビルドの実行ファイル
 /Trim
 
+# build.sh が取得した WebP ツールの置き場 (毎回 SHA-256 を検証して使う)
+/.cache/
+
 # /start-issue が作る Issue 専用の git worktree
 .claude/worktrees/
