@@ -1,0 +1,119 @@
+name: リリース
+
+# v0.1.0 のようなタグを push すると、検査とビルドを通してから GitHub リリースを
+# 公開する。手順と失敗したときの対処は CONTRIBUTING.md「リリース」を参照。
+#
+# ビルドした .app は添付しない。署名と公証が無く、ダウンロードしたアプリは
+# Gatekeeper に止められるため。代わりに、利用者の Mac でビルドする Homebrew cask
+# (sha256 を埋めたもの) を添付する。
+
+on:
+  push:
+    tags: ["v*"]
+  # このファイルか cask を変えた PR では、公開の手前 (prepare) までを試す
+  pull_request:
+    paths: [.github/workflows/release.yml, packaging/Casks/dropvert.rb]
+
+permissions:
+  contents: read
+
+# 明示すると pipefail が付き、パイプの途中の失敗も見逃さない
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.cask.outputs.commit }}
+      cask: ${{ steps.cask.outputs.cask }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main に含まれるかを調べるため、履歴が要る
+          persist-credentials: false
+
+      - name: タグを確かめる
+        if: github.event_name == 'push'
+        run: |
+          version=$(head -n 1 VERSION | tr -d '[:space:]')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::タグ $GITHUB_REF_NAME が VERSION ($version) と一致しません"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::タグのコミットが main に入っていません"
+            exit 1
+          fi
+
+      # cask が実際に取得する tarball から sha256 を計算する。PR にはタグが無いので、
+      # 同じ形のコミットの tarball で代える。
+      - name: cask に sha256 を埋める
+        id: cask
+        env:
+          ARCHIVE: ${{ github.event_name == 'push' && format('refs/tags/{0}', github.ref_name) || github.sha }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          tarball="$RUNNER_TEMP/source.tar"
+          curl -fsSL --retry 5 --retry-all-errors -o "$tarball.gz" \
+            "https://github.com/$GITHUB_REPOSITORY/archive/$ARCHIVE.tar.gz"
+          sha=$(sha256sum "$tarball.gz" | cut -d ' ' -f 1)
+
+          # 検査するコミットと配る中身が同じことを確かめる。パイプで渡さないのは、
+          # git が先頭だけ読んで終わり、gzip が SIGPIPE で落ちるため。
+          gzip -dk "$tarball.gz"
+          actual=$(git get-tar-commit-id <"$tarball")
+          if [ "$actual" != "$commit" ]; then
+            echo "::error::tarball の中身 ($actual) がタグのコミット ($commit) と違います"
+            exit 1
+          fi
+
+          # 冒頭のコメントは雛形としての説明なので、添付するものからは外す
+          cask=$(sed -n '/^cask "/,$p' packaging/Casks/dropvert.rb |
+            sed "s/^  sha256 .*/  sha256 \"$sha\"/")
+          if [ "$(grep -cFx "  sha256 \"$sha\"" <<<"$cask")" != 1 ]; then
+            echo "::error::cask に sha256 を埋められませんでした"
+            exit 1
+          fi
+          printf '%s\n' "$cask"
+          {
+            echo "commit=$commit"
+            echo "cask<<END_OF_CASK"
+            printf '%s\n' "$cask"
+            echo "END_OF_CASK"
+          } >>"$GITHUB_OUTPUT"
+
+  # PR では ci.yml が単独で動く。ここからも呼ぶと、互いに打ち切り合ってしまう。
+  check:
+    needs: prepare
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  # 書き込み権限はここだけに持たせる。リポジトリのコードも外部の Action も動かさない。
+  publish:
+    needs: [prepare, check]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: リリースを公開する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          CASK: ${{ needs.prepare.outputs.cask }}
+        run: |
+          # 検査している間にタグが別のコミットへ付け替えられていたら、公開しない
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$current" != "$COMMIT" ]; then
+            echo "::error::タグが検査したコミットから動いています ($COMMIT → $current)"
+            exit 1
+          fi
+          printf '%s\n' "$CASK" >dropvert.rb
+          # 同じ版のリリースがすでにあれば失敗する (上書きしない)
+          gh release create "$GITHUB_REF_NAME" dropvert.rb --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes \
+            --notes "ビルド済みのアプリは添付していません。入れ方は [README](https://github.com/$GITHUB_REPOSITORY#readme) を見てください。\`dropvert.rb\` は Homebrew で配るためのファイルです。"

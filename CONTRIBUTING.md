@@ -164,13 +164,23 @@ gh pr create --base main --title "chore: v0.2.0" --body "バージョンを 0.2.
 # 6. マージ後、main でタグを打つ
 git switch main && git pull
 git tag v0.2.0 && git push origin v0.2.0
-# 7. GitHub Release を作る（tarball が自動で添付される）
-gh release create v0.2.0 --generate-notes
 ```
+
+タグを push すると、GitHub Actions（`.github/workflows/release.yml`）が次の順に進め、すべて成功したときだけ GitHub リリースを公開します。
+
+1. タグ名が `VERSION` と一致し、タグのコミットが `main` に入っていることを確かめる
+2. macOS 15 と最新版で、CI と同じチェック・テスト・ビルドを行う
+3. 変更点の一覧と、`sha256` を埋めた `dropvert.rb`（Homebrew cask）を付けてリリースを公開する
+
+途中で失敗したときは、リリースは公開されません。
+
+- 通信エラーなど一時的な失敗なら、Actions の画面で「Re-run failed jobs」を選びます。添付の途中で落ちた場合は下書きが残ることがあるので、先に Releases の画面で消してください
+- コードの修正が要るなら、修正を `main` にマージしてから、タグを消して打ち直します（`git push --delete origin v0.2.0 && git tag -d v0.2.0`）
+- 公開したあとはタグを動かさず、版を上げて出し直します。cask の `sha256` が合わなくなるためです
 
 ビルド済みの `.app` は配布していません。Apple Developer Program の証明書による署名と公証（notarization）を持たないため、ダウンロードした `.app` は Gatekeeper に阻まれてしまいます（ad-hoc 署名は公証の代わりになりません）。代わりに、利用者の手元でソースからビルドする Homebrew cask を用意する方針です。
 
-`packaging/Casks/dropvert.rb` は**まだどの tap にも公開していない雛形**です。公開するときは別リポジトリ `Suemura/homebrew-tap` の `Casks/` へコピーし、タグの tarball の `sha256` を埋めてください。公開後は次のコマンドで入る想定です。
+`packaging/Casks/dropvert.rb` は**まだどの tap にも公開していない雛形**です。公開するときは、別リポジトリ `Suemura/homebrew-tap` の `Casks/` に、リリースに添付された `dropvert.rb` を置いてください（雛形そのものは `sha256` が空いたままです）。公開後は次のコマンドで入る想定です。
 
 ```sh
 brew install --cask suemura/tap/dropvert
