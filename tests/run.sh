@@ -181,7 +181,7 @@ assert_dir_exactly() {
 # ------------------------------------------------ run.sh 層のためのヘルパ
 
 # run.sh のサマリ行のタグ。ここに無いものが stdout に出たら契約違反。
-summary_tags='TMP|CONVERTED|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|FAIL'
+summary_tags='TMP|CONVERTED|KEPT|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|FAIL'
 
 # ディレクトリ直下のファイル数。ls -l | wc -l と違って
 # ディレクトリが無い場合も 0 を返す。
@@ -649,10 +649,52 @@ case_input_truncated() {
 	assert_dir_exactly "$case_dir/in" base.png base.tiff
 }
 
+# 画像を複数含むファイルが 1 枚になる変換では、KEEP: を付けて返すこと。付け忘れると、
+# 残りの画像ごと元ファイルがゴミ箱へ行く。判定そのものは bundle.sh が見る。
+case_multiple_images_are_kept() {
+	local fmt ext out bin="$case_dir/bin" in="$case_dir/in"
+	mkdir -p "$in"
+	cp "$assets/base.tiff" "$assets/base.gif" "$assets/base.png" "$in/"
+	make_inspect_sandbox "$bin" "1 MULTIPLE"
+	for fmt in webp avif jpeg png; do
+		ext=$fmt
+		[ "$fmt" = "jpeg" ] && ext=jpg
+		out=$("$bin/convert.sh" "$in/base.tiff" 85 "$fmt")
+		if [ "$fmt" = "png" ]; then
+			assert_eq "KEEP:$in/base-1.png" "$out" "tiff→png"
+		else
+			assert_eq "KEEP:$in/base.$ext" "$out" "tiff→$fmt"
+		fi
+		assert_image "${out#KEEP:}" "$fmt"
+		rm -f "${out#KEEP:}"
+	done
+	# gif2webp は動きを保つので、今までどおり元ファイルを片付けてよい
+	assert_eq "$in/base.webp" "$("$bin/convert.sh" "$in/base.gif" 85 webp)" "gif→webp"
+	rm -f "$in/base.webp"
+	assert_eq "KEEP:$in/base.jpg" "$("$bin/convert.sh" "$in/base.gif" 85 jpeg)" "gif→jpeg"
+	rm -f "$in/base.jpg"
+	# 余白を削るためだけに 1 枚へ減らさない
+	assert_eq "SKIP" "$("$bin/convert.sh" "$in/base.png" 85 png 1)" "余白ありの png→png"
+
+	# 失敗は失敗のまま
+	make_encoder_stub "$case_dir/stub" cwebp nonzero
+	assert_eq "$reason_other" \
+		"$(PATH="$case_dir/stub:$PATH" "$bin/convert.sh" "$in/base.tiff" 85 webp 2>/dev/null)" "エンコーダの失敗"
+	assert_dir_exactly "$in" base.gif base.png base.tiff
+
+	# 向きの補正も効くこと
+	make_quad "$in/quad.png"
+	sips -s format tiff "$in/quad.png" --out "$in/quad.tiff" >/dev/null 2>&1
+	make_inspect_sandbox "$bin" "6 MULTIPLE"
+	out=$("$bin/convert.sh" "$in/quad.tiff" 85 webp)
+	assert_eq "KEEP:$in/quad.webp" "$out" "向き 6 の tiff→webp"
+	assert_eq "$(expected_corners 6)" "$(corners "${out#KEEP:}")" "向き 6 の四隅"
+}
+
 case_input_inspection_unexpected() {
 	local answer bin="$case_dir/bin"
 	setup base.png
-	for answer in "" "1" "0 OK" "9 OK" "66 OK" "1 OK x" "FAIL:x" "10 10 200 100 240 135"; do
+	for answer in "" "1" "0 OK" "9 OK" "66 OK" "1 OK x" "0 MULTIPLE" "1 MULTIPLE x" "FAIL:x" "10 10 200 100 240 135"; do
 		make_inspect_sandbox "$bin" "$answer"
 		assert_eq "FAIL:元の画像を確かめられない" \
 			"$("$bin/convert.sh" "$case_dir/base.png" 85 jpeg)" "[$answer]"
@@ -970,6 +1012,7 @@ case_run_summary_shape() {
 	list=$(sum "$out" LIST)
 	assert_eq "base.jpg base.png " "$(nul_paths "$list" basename)" "LIST の中身は元ファイル"
 	assert_eq "0" "$(sum_lines "$out" RENAME)" "リネーム対象が無ければ RENAME は出ない"
+	assert_eq "0" "$(sum_lines "$out" KEPT)" "元を残すものが無ければ KEPT は出ない"
 	assert_summary_only "$out"
 	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
 }
@@ -989,6 +1032,45 @@ case_run_bytes_counts_only_converted() {
 	want="$(($(stat -f %z "$case_dir/base.png") + $(stat -f %z "$case_dir/日本 語.jpg")))"
 	want="$want"$'\t'"$(($(stat -f %z "$case_dir/base-1.webp") + $(stat -f %z "$case_dir/日本 語.webp")))"
 	assert_eq "BYTES"$'\t'"$want" "$(grep '^BYTES' "$out")" "BYTES 行"
+}
+
+# 元ファイルを残すべきもの (KEEP:) が LIST に載らないこと。載るとゴミ箱へ送られる。
+# 前後のファイルの扱いにも影響しないこと。
+case_run_kept_not_in_list() {
+	mkdir -p "$case_dir/bin" "$case_dir/src"
+	local out="$case_dir/out.txt" n
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+out="${1%.*}.webp"
+case "$1" in
+*/keep*) echo kept >"$out"; echo "KEEP:$out" ;;
+*/zero*) : >"$out"; echo "KEEP:$out" ;;
+*/gone*) echo "KEEP:$out" ;;
+*/none*) echo "KEEP:" ;;
+*) echo made! >"$out"; echo "$out" ;;
+esac
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	for n in keep1 a keep2 zero gone none b; do echo "source" >"$case_dir/src/$n.png"; done
+	mklist "$case_dir/in.list" "$case_dir/src/keep1.png" "$case_dir/src/a.png" \
+		"$case_dir/src/keep2.png" "$case_dir/src/zero.png" "$case_dir/src/gone.png" \
+		"$case_dir/src/none.png" "$case_dir/src/b.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "4" "$(sum "$out" CONVERTED)" "変換できた件数 (残すものも含む)"
+	assert_eq "2" "$(sum "$out" KEPT)" "元を残す件数"
+	assert_eq "a.png b.png " "$(nul_paths "$(sum "$out" LIST)" basename)" "LIST の中身"
+	assert_eq "BYTES"$'\t'"14"$'\t'"12" "$(grep '^BYTES' "$out")" "BYTES は LIST の分だけ"
+	assert_eq "gone.png none.png zero.png" \
+		"$(awk -F'\t' '$1 == "FAIL" {print $2}' "$out" | sort | tr '\n' ' ' | sed 's/ $//')" "出力が無い・空のもの"
+	assert_summary_only "$out"
+
+	# 残すものしか無ければ、ゴミ箱へ送る行は 1 つも出ない
+	mklist "$case_dir/in.list" "$case_dir/src/keep1.png" "$case_dir/src/keep2.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>>"$case_dir/err.txt"
+	assert_eq "2 2" "$(sum "$out" CONVERTED) $(sum "$out" KEPT)" "[全件] 件数"
+	assert_eq "0" "$(grep -cE '^(LIST|BYTES|RENAME|FAIL)' "$out")" "[全件] LIST などは出ない"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
 }
 
 # 一部でもサイズを取れなければ BYTES を出さない。件数と LIST には影響しないこと。
@@ -1522,6 +1604,7 @@ cases=(
 	case_orientation_none
 	case_input_truncated
 	case_input_inspection_unexpected
+	case_multiple_images_are_kept
 	case_unknown_format
 	case_bad_arguments
 	case_folder_is_rejected
@@ -1542,6 +1625,7 @@ cases=(
 	case_run_summary_shape
 	case_run_bytes_counts_only_converted
 	case_run_bytes_omitted_when_unreadable
+	case_run_kept_not_in_list
 	case_applescript_size_text
 	case_run_no_success_no_list
 	case_run_workdir_contract
