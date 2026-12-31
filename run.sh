@@ -13,10 +13,13 @@
 #   CONVERTED<TAB><件数>                  必ず 1 行
 #   SKIPPED<TAB><件数>                    必ず 1 行。変換の対象外だったもの (.webp など)
 #   UNPROCESSED<TAB><件数>                必ず 1 行。cancel で着手しなかったもの
-#   LIST<TAB><パス>                       成功が 1 件以上のときのみ。成功した「元ファイル」の
-#                                         パスを NUL 区切りで並べたファイル
-#   BYTES<TAB><変換前><TAB><変換後>       成功したファイルの合計サイズ (バイト)。成功が 1 件以上
-#                                         あり、全件のサイズを取れたときのみ。通知の表示用
+#   KEPT<TAB><件数>                       1 件以上のときのみ。CONVERTED のうち、元ファイルを
+#                                         残すべきもの (convert.sh が KEEP: を返したもの)。
+#                                         LIST / BYTES / RENAME には含めない
+#   LIST<TAB><パス>                       KEPT 以外の成功が 1 件以上のときのみ。その「元ファイル」の
+#                                         パスを NUL 区切りで並べたファイル (ゴミ箱へ移してよいもの)
+#   BYTES<TAB><変換前><TAB><変換後>       LIST に載せたファイルの合計サイズ (バイト)。LIST があり、
+#                                         全件のサイズを取れたときのみ。通知の表示用
 #   RENAME<TAB><パス>                     リネーム対象が 1 件以上のときのみ。「出力パス」と
 #                                         「リネーム先」のペアを NUL 区切りで並べたファイル。
 #                                         元ファイルが出力名を占有していた場合 (同じ形式のまま
@@ -122,6 +125,7 @@ seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
 # 1 件ごとに外部コマンドを起動すると、小さい画像では変換そのものより集約の方が
 # 長くかかる。ここは bash の組み込みだけで済ませること。
 converted=0
+kept=0
 skipped=0
 unprocessed=0
 renames=0
@@ -143,6 +147,11 @@ while [ "$i" -le "$total" ]; do
 	res=""
 	IFS= read -r src 2>/dev/null <"$tmp/inputs/$idx"
 	[ -f "$tmp/results/$idx" ] && IFS= read -r res <"$tmp/results/$idx"
+	keep=0
+	if [ "${res#KEEP:}" != "$res" ]; then
+		keep=1
+		res="${res#KEEP:}"
+	fi
 
 	reason=""
 	if [ -z "$src" ]; then
@@ -161,6 +170,10 @@ while [ "$i" -le "$total" ]; do
 	elif [ ! -s "$res" ]; then
 		# convert.sh は検証済みのパスしか返さないが、削除の直前なので念のため再確認する
 		reason="出力ファイルを確認できない"
+	elif [ "$keep" = "1" ]; then
+		# 元ファイルは残すので、ゴミ箱へ移す LIST に載せない
+		converted=$((converted + 1))
+		kept=$((kept + 1))
 	else
 		converted=$((converted + 1))
 		printf '%s\0' "$src" >>"$succlist"
@@ -209,16 +222,20 @@ total_bytes() {
 printf 'CONVERTED\t%s\n' "$converted"
 printf 'SKIPPED\t%s\n' "$skipped"
 printf 'UNPROCESSED\t%s\n' "$unprocessed"
+if [ "$kept" -gt 0 ]; then
+	printf 'KEPT\t%s\n' "$kept"
+fi
 if [ "$renames" -gt 0 ]; then
 	printf 'RENAME\t%s\n' "$renlist"
 fi
-if [ "$converted" -gt 0 ]; then
+listed=$((converted - kept))
+if [ "$listed" -gt 0 ]; then
 	printf 'LIST\t%s\n' "$succlist"
 
 	# 表示のためだけの値なので、呼び出し側が後始末に使う行をすべて出してから計算する。
 	# 元ファイルはまだ動いていない (ゴミ箱へ移すのは呼び出し側) ので、ここで測れる。
-	before=$(total_bytes "$succlist" "$converted")
-	after=$(total_bytes "$outlist" "$converted")
+	before=$(total_bytes "$succlist" "$listed")
+	after=$(total_bytes "$outlist" "$listed")
 	if [ -n "$before" ] && [ -n "$after" ]; then
 		printf 'BYTES\t%s\t%s\n' "$before" "$after"
 	fi
