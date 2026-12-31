@@ -111,13 +111,14 @@ gh issue edit {Issue番号} --add-assignee @me
 
 ### 8. 検証と Sprint Contract 自己チェック
 
-自動テストは無い。以下を自分で実行することが完了条件。
+以下を自分で実行することが完了条件。CI も同じチェックを回すが、ドロップ操作と画面は確かめられない。挙動を変えたなら、それを確かめるケースを `tests/` に足す。
 
 ```bash
-osacompile -o /dev/null Dropvert.applescript   # AppleScript を触った場合は必須
-bash -n convert.sh && bash -n run.sh           # シェルを触った場合は必須
-./build.sh                                     # ~/Applications/Dropvert.app を再生成
+./lint.sh        # 静的チェック
+./tests/run.sh   # 変換と集約の自動テスト
+./build.sh       # ~/Applications/Dropvert.app を再生成
 codesign --verify --deep --strict ~/Applications/Dropvert.app
+./tests/bundle.sh ~/Applications/Dropvert.app   # 同梱物を含む変換
 ```
 
 続いて、変更した層に応じて CLAUDE.md「テスト方法」のケースを実行する（テスト素材は `/tmp` 配下に作る。リポジトリ内に置かない）:
@@ -131,7 +132,7 @@ codesign --verify --deep --strict ~/Applications/Dropvert.app
 
 ### 9. 独立レビュー（reviewer）
 
-自己チェックを通過したら、**reviewer エージェント**を起動して独立したコンテキストでレビューを受ける。このプロジェクトには CI が無いため、ここが PR 前の最後の砦になる。
+自己チェックを通過したら、**reviewer エージェント**を起動して独立したコンテキストでレビューを受ける。CI で確かめられない部分（ドロップ操作・画面）は、ここが PR 前の最後の砦になる。
 
 - 起動プロンプトには **`git diff origin/main...HEAD --stat` の出力**、変更概要（何を・なぜ、2〜3 文）、Sprint Contract、**手順 8 で実際に実行した検証コマンドとその結果**（ビルド・`codesign --verify` を含む）を必ず埋め込む（探索削減。reviewer はビルドや変換テストを自分では実行しない）
 - 判定が **不合格** の場合は指摘を修正し、手順 8 の検証をやり直してから reviewer を再起動する。合格するまで PR を作成しない
@@ -210,4 +211,4 @@ PR 作成後、続けて以下を実行する（このリポジトリには自�
 - reviewer の総合判定（合格 / 不合格）と、指摘への対応内容
 - PR レビュー / 指摘対応のサマリー（指摘数と対応内訳）
 - worktree の扱い: セッション終了時に keep / remove を聞かれたら **keep** を選ぶこと（PR マージ前に消さない）、マージ後は `git worktree remove` で削除できること
-- 残タスク: CI は無いためマージ可否は人間が判断する旨
+- CI の結果と、残タスクとしてマージ可否は人間が判断する旨
