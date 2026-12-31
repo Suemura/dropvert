@@ -368,6 +368,14 @@ case_png_prefers_smaller_lossless() {
 		awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "余白あり: 寸法"
 	rm -f "$in/a.webp"
 
+	# 向きの補正が重なっても、回したあとの画像を可逆にすること
+	make_orientation_sandbox "$case_dir/bin" 6 "4 4 40 48 64 64"
+	out=$("$case_dir/bin/convert.sh" "$in/a.png" 85 webp 1)
+	is_lossless_webp "$out" || bad "向き 6: 可逆を使っていない"
+	assert_eq "48 40" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+		awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "向き 6: 寸法"
+	rm -f "$in/a.webp"
+
 	# 画質 N で大きく縮む画像 (写真など) では試さない
 	cp "$in/a.png" "$in/b.png"
 	pad_file "$in/b.png"
