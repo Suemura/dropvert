@@ -1,0 +1,74 @@
+name: 不具合の報告 / Bug report
+description: 変換できない、結果がおかしい、アプリが動かないなど
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **元のファイルが見つからないときは、先にゴミ箱を確認してください。** 残っていれば、右クリックの「戻す」で元の場所に戻せます。解決するまでゴミ箱を空にしないでください。
+
+        この Issue は誰でも読めます。セキュリティの問題は書かずに、[SECURITY.md](https://github.com/Suemura/dropvert/blob/main/SECURITY.md) を見てください。 / English is fine.
+  - type: dropdown
+    id: original
+    attributes:
+      label: 元のファイルは残っていますか / Is the original file still there?
+      options:
+        - 元の場所にある / Yes, in the original folder
+        - ゴミ箱にある / It is in the Trash
+        - どちらにもない / It is in neither place
+        - 変換とは関係ない不具合 / Not about conversion
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きましたか / What happened?
+      description: 行った操作、期待した結果、実際の結果を書いてください。通知やダイアログの文言があれば、そのまま貼ってください。
+    validations:
+      required: true
+  - type: input
+    id: input-format
+    attributes:
+      label: 元の画像の形式と枚数 / Input format and number of files
+      placeholder: 例 HEIC（iPhone で撮影）3 枚
+    validations:
+      required: true
+  - type: dropdown
+    id: output-format
+    attributes:
+      label: 出力形式 / Output format
+      options:
+        - WebP
+        - AVIF
+        - JPEG
+        - PNG
+        - わからない / Not sure
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: 変更した設定 / Settings you changed
+      description: 画質、元ファイルの扱い、余白の自動削除のうち、変えたものがあれば書いてください。
+  - type: input
+    id: macos
+    attributes:
+      label: macOS の版 / macOS version
+      description: アップルメニューの「この Mac について」で確認できます。
+      placeholder: 例 26.1
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Dropvert の版 / Dropvert version
+      description: Finder でアプリを選び、「情報を見る」のバージョンを書いてください。
+      placeholder: 例 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 失敗の記録 / Log
+      description: 変換に失敗したときは `~/Library/Logs/Dropvert.log` の内容を貼ってください。**ファイルのフルパス（ユーザー名やフォルダ名）が含まれるので、見せたくない部分は書き換えてください。**
+      render: text
