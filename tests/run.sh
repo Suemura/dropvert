@@ -188,7 +188,7 @@ assert_dir_exactly() {
 # ------------------------------------------------ run.sh 層のためのヘルパ
 
 # run.sh のサマリ行のタグ。ここに無いものが stdout に出たら契約違反。
-summary_tags='TMP|CONVERTED|KEPT|LARGER|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|FAIL'
+summary_tags='TMP|CONVERTED|KEPT|LARGER|SKIPPED|UNPROCESSED|BYTES|LIST|RENAME|ERRLOG|FAIL'
 
 # ディレクトリ直下のファイル数。ls -l | wc -l と違って
 # ディレクトリが無い場合も 0 を返す。
@@ -324,6 +324,110 @@ case_png_to_webp() {
 	assert_eq "$case_dir/base.webp" "$out" "出力パス"
 	assert_image "$case_dir/base.webp" webp
 	assert_dir_exactly "$case_dir" base.png base.webp
+}
+
+# 白黒の細かい点を並べた 64x64 の PNG を作る。画質 85 では元より大きくなり、可逆なら
+# 元より小さくなる。
+make_dots() {
+	# <出力パス>
+	base64 -D >"$1" <<'PNG'
+iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAACS0lEQVR42gFAAr/9AJzWmf/xMSDYAMeMEZAZceCdBPTzgg8RWZTP
+BAAdKOnyZPehA/7//zKfDB0SA8nxo8jQFULzAruV5jz8YiXFAq0gxRYgDvOwAfBj68o48ULRBOnPhOgUGixZACv1RMlvN8EZAwn5
+KgPJHB/bA2cimRIWwalGA/Efre4eqx/SAlUr8xTW6d09A9r28AFIGXv9AA/hnsnm/lUEAwr9Zlm9ROvlA7Xp+RzYHA8IAA/GMMMS
+AqW4BKDqTyMjFiXkA8PBOD7rhqswBHBOrSUHq+f2BPlJmkzM9OYqBOedGe4jhsDSAgCz8cwW2CexBBKi3SEHXlYiANP/Dhgf42rB
+AIwGzee4Je/FAvvoOrczO/RlAQYjDtg0Ijw3AKvtlFXVOW/9AwmcDd8GMrIfAGDVz+ncVRwdAL0mgYr/NBLOAukPKsaY3Xa5AuLs
+QBYUmNoxAgTsV3L48T9dBMbMpToBvPPRATwb5z8ISo/AAPwX4p5LAdFKAjj6NkAOQBFbAXnLFgfQXMCkAdSaC5CY1jHfAgCMF4cD
+zNqLBBwSU8xCwQ4JAXEvFv/5KtdeA/kis78nZv1NA7831EstJpY+At4/69oP5ctsBOgjl08c8t/bA7dE2q4S92MqAVD91dy/IQPx
+AUUX8hqu/3TmAk7fgu7lr/oqAmgE5fqiBOmCAMr5Kg8ExccNAuFguTeaa9BYAtxQhpK21udJAII11JbSTeXsAaEFLvgLueX+BOvL
+JIQbO6mpAZUi0U2njMa1A/YOCJLB3jIK3yYHqAdl4UMAAAAASUVORK5CYII=
+PNG
+	[ -s "$1" ]
+}
+
+# 可逆で書かれた WebP か (可逆の画素は VP8L チャンクに入る)
+is_lossless_webp() {
+	[ -s "$1" ] && LC_ALL=C grep -q VP8L "$1"
+}
+
+# PNG を WebP にするとき、可逆のほうが小さければ可逆で書き出すこと
+case_png_prefers_smaller_lossless() {
+	local in="$case_dir/in" n out
+	mkdir -p "$in" "$case_dir/tmp"
+	make_dots "$in/a.png"
+	out=$(TMPDIR="$case_dir/tmp" "$conv" "$in/a.png" 85)
+	assert_eq "$in/a.webp" "$out" "出力パス"
+	is_lossless_webp "$in/a.webp" || bad "可逆のほうが小さいのに使っていない"
+	assert_eq "0" "$(count_files "$case_dir/tmp")" "一時ディレクトリの残り"
+	rm -f "$in/a.webp"
+
+	# 余白の切り出しは可逆の側にも効くこと
+	make_orientation_sandbox "$case_dir/bin" 1 "4 4 40 48 64 64"
+	out=$("$case_dir/bin/convert.sh" "$in/a.png" 85 webp 1)
+	is_lossless_webp "$out" || bad "余白あり: 可逆を使っていない"
+	assert_eq "40 48" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+		awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "余白あり: 寸法"
+	rm -f "$in/a.webp"
+
+	# 向きの補正が重なっても、回したあとの画像を可逆にすること
+	make_orientation_sandbox "$case_dir/bin" 6 "4 4 40 48 64 64"
+	out=$("$case_dir/bin/convert.sh" "$in/a.png" 85 webp 1)
+	is_lossless_webp "$out" || bad "向き 6: 可逆を使っていない"
+	assert_eq "48 40" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+		awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "向き 6: 寸法"
+	rm -f "$in/a.webp"
+
+	# 画質 N で大きく縮む画像 (写真など) では試さない
+	cp "$in/a.png" "$in/b.png"
+	pad_file "$in/b.png"
+	assert_eq "$in/b.webp" "$("$conv" "$in/b.png" 85)" "大きく縮む画像"
+	! is_lossless_webp "$in/b.webp" || bad "大きく縮む画像: 可逆を試している"
+
+	# JPEG は対象外。向きを直すと中間ファイルが PNG になるが、それでも試さない
+	sips -s format jpeg "$in/a.png" --out "$in/c.jpg" >/dev/null 2>&1
+	head -c 20000 /dev/zero >>"$in/c.jpg"
+	for n in 1 6; do
+		make_orientation_sandbox "$case_dir/bin" "$n"
+		assert_eq "$in/c.webp" "$("$case_dir/bin/convert.sh" "$in/c.jpg" 85)" "JPEG 向き $n"
+		! is_lossless_webp "$in/c.webp" || bad "JPEG 向き $n: 可逆を試している"
+		rm -f "$in/c.webp"
+	done
+}
+
+# 可逆の書き出しに失敗しても、画質 N の出力で成功すること
+case_png_lossless_failure_is_ignored() {
+	local kind action want in="$case_dir/in"
+	mkdir -p "$in" "$case_dir/bin"
+	make_dots "$in/a.png"
+	# 画質 85 の出力が元より大きいと捨てられるので、少しだけ大きくする
+	head -c 4000 /dev/zero >>"$in/a.png"
+	cwebp -quiet -q 85 -metadata icc "$in/a.png" -o "$case_dir/want.webp"
+	want=$(md5 -q "$case_dir/want.webp")
+	for kind in nonzero garbage empty; do
+		# $a はスタブの中で展開される。ここで展開させない。
+		# shellcheck disable=SC2016
+		case "$kind" in
+		nonzero) action='echo x >"$a"; exit 1' ;;
+		garbage) action='echo x >"$a"; exit 0' ;;
+		empty) action=': >"$a"; exit 0' ;;
+		esac
+		cat >"$case_dir/bin/cwebp" <<STUB
+#!/bin/bash
+case " \$* " in
+*" -lossless "*)
+	echo called >>"$case_dir/called.txt"
+	for a in "\$@"; do :; done
+	$action
+	;;
+esac
+exec "$(command -v cwebp)" "\$@"
+STUB
+		chmod +x "$case_dir/bin/cwebp"
+		rm -f "$case_dir/called.txt"
+		assert_eq "$in/a.webp" "$(PATH="$case_dir/bin:$PATH" "$conv" "$in/a.png" 85)" "$kind"
+		[ -s "$case_dir/called.txt" ] || bad "(前提) $kind: 可逆を試していない"
+		assert_eq "$want" "$(md5 -q "$in/a.webp")" "$kind: 画質 85 の出力と同じ"
+		rm -f "$in/a.webp"
+	done
 }
 
 case_jpeg_to_webp() {
@@ -1196,6 +1300,7 @@ case_run_summary_shape() {
 	assert_eq "base.jpg base.png " "$(nul_paths "$list" basename)" "LIST の中身は元ファイル"
 	assert_eq "0" "$(sum_lines "$out" RENAME)" "リネーム対象が無ければ RENAME は出ない"
 	assert_eq "0" "$(sum_lines "$out" KEPT)" "元を残すものが無ければ KEPT は出ない"
+	assert_eq "1" "$(sum_lines "$out" ERRLOG)" "ERRLOG は 1 行"
 	assert_summary_only "$out"
 	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
 }
@@ -1350,6 +1455,14 @@ OSA
 100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
 }
 
+# AVIF を書き出せない macOS で変換を始めずに案内するための判定。
+case_applescript_can_write_avif() {
+	local want=true
+	[ -n "$avif_out" ] || want=false
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	assert_eq "$want" "$(osascript -e "(load script POSIX file \"$case_dir/d.scpt\")'s canWriteAvif()")" "AVIF を書き出せるか"
+}
+
 # 設定の読み出し。Dropvert.applescript の loadSettings を直接呼ぶ。
 # 保存先はケースのディレクトリに作る plist へ差し替え、利用者の設定は読み書きしない
 # (defaults はドメイン名の代わりに plist の絶対パスを受け取れる)。
@@ -1451,6 +1564,7 @@ case_run_workdir_contract() {
 	done_count=$(count_files "$wd/results")
 	assert_eq "4" "$done_count" "results/ の件数 = 完了件数"
 	assert_eq "4" "$(count_files "$wd/inputs")" "inputs/ の件数 = 入力件数"
+	assert_eq "4" "$(count_files "$wd/errors")" "errors/ の件数 = 入力件数"
 	# parts/ から results/ へ mv し切っていること。残っていると
 	# results/ が「開始した件数」ではなく途中の数を指してしまう。
 	assert_eq "0" "$(count_files "$wd/parts")" "parts/ に残骸が無い"
@@ -1867,10 +1981,108 @@ case_run_guards_before_delete() {
 	fi
 }
 
+# 失敗の記録 (ERRLOG)。入力ごとにパス・理由・エラー出力が対応し、並列でも混ざらないこと。
+case_run_error_log() {
+	mkdir -p "$case_dir/bin"
+	local out="$case_dir/out.txt" log want
+	cp "$repo/run.sh" "$case_dir/bin/run.sh"
+	cat >"$case_dir/bin/convert.sh" <<'STUB'
+#!/bin/bash
+case "$1" in
+*/ok.png)
+	echo "ok-noise" >&2
+	echo made >"${1%.*}.webp"
+	echo "${1%.*}.webp"
+	exit 0
+	;;
+*/nonl.png) printf 'line 1\n\nline 3' >&2 ;;
+*/bytes.png) printf 'a\377\376b\nafter\n' >&2 ;;
+*/long.png) head -c 3000000 /dev/zero | tr '\0' x >&2 ;;
+*/many.png) seq 1 100000 >&2 ;;
+esac
+echo "FAIL:理由 ${1##*/}"
+STUB
+	chmod +x "$case_dir/bin/convert.sh"
+	mklist "$case_dir/in.list" "$case_dir/nonl.png" "$case_dir/ok.png" "$case_dir/日本 語.png" \
+		"$case_dir/bytes.png" "$case_dir/long.png" "$case_dir/many.png"
+	"$case_dir/bin/run.sh" "$case_dir/in.list" 85 4 "$case_dir/wd" >"$out" 2>"$case_dir/err.txt"
+	assert_eq "1 5" "$(sum "$out" CONVERTED) $(sum_lines "$out" FAIL)" "件数"
+	assert_eq "" "$(cat "$case_dir/err.txt")" "stderr に何も出ない"
+	assert_summary_only "$out"
+	log=$(sum "$out" ERRLOG)
+	assert_eq "$case_dir/wd/errors.log" "$log" "ERRLOG の場所"
+	want="出力形式: webp / 画質: 85 / 余白の削除: 0
+
+$case_dir/nonl.png
+理由: 理由 nonl.png
+line 1
+
+line 3
+
+$case_dir/日本 語.png
+理由: 理由 日本 語.png
+
+$case_dir/bytes.png
+理由: 理由 bytes.png"
+	assert_eq "$want" "$(head -13 "$log")" "記録の中身 (空の出力と改行なしを含む)"
+	assert_eq "1" "$(LC_ALL=C grep -cx 'after' "$log")" "不正な UTF-8 の次の行も残る"
+	assert_eq "0" "$(LC_ALL=C grep -c 'ok-noise' "$log")" "成功したファイルの出力は載らない"
+	assert_eq "1 0" "$(LC_ALL=C grep -cx 50 "$log") $(LC_ALL=C grep -cx 51 "$log")" "50 行で打ち切る"
+	if [ "$(stat -f %z "$log")" -gt 60000 ]; then
+		bad "長い 1 行が打ち切られていない"
+	fi
+}
+
+# 失敗が無ければ ERRLOG を出さない。出すと前回の失敗のログが上書きされる。
+case_run_error_log_absent() {
+	setup base.png base.webp
+	local out="$case_dir/out.txt"
+	mklist "$case_dir/in.list" "$case_dir/base.png" "$case_dir/base.webp"
+	"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd" >"$out" 2>/dev/null
+	assert_eq "1 1" "$(sum "$out" CONVERTED) $(sum "$out" SKIPPED)" "(前提) 件数"
+	assert_eq "0" "$(sum_lines "$out" ERRLOG)" "成功と対象外だけ"
+	mkdir -p "$case_dir/wd2"
+	: >"$case_dir/wd2/cancel"
+	"$repo/run.sh" "$case_dir/in.list" 85 1 "$case_dir/wd2" >"$out" 2>/dev/null
+	assert_eq "2 0" "$(sum "$out" UNPROCESSED) $(sum_lines "$out" ERRLOG)" "中止"
+}
+
+# droplet のうち、対象外の文言とログの保存。宛先はケースのディレクトリにする。
+case_applescript_skip_and_log() {
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	echo new >"$case_dir/src log"
+	echo "old old" >"$case_dir/dest log"
+	osascript - "$case_dir/d.scpt" "$case_dir" >"$case_dir/got.txt" <<'OSA'
+on run argv
+	set d to load script POSIX file (item 1 of argv)
+	set c to item 2 of argv
+	set r to {}
+	repeat with f in {"webp", "avif", "jpeg", "png"}
+		set end of r to d's skipText(5, contents of f)
+	end repeat
+	set end of r to d's saveErrorLog(c & "/src log", c & "/dest log")
+	set end of r to d's saveErrorLog(c & "/none", c & "/dest log")
+	set end of r to d's saveErrorLog(c & "/src log", c & "/no-dir/log")
+	set AppleScript's text item delimiters to linefeed
+	return r as text
+end run
+OSA
+	assert_eq "5 件はすでに WebP
+5 件はすでに AVIF
+5 件はすでに JPEG
+5 件はすでに PNG
+true
+false
+false" "$(cat "$case_dir/got.txt")" "文言と、保存できたかどうか"
+	assert_eq "new" "$(cat "$case_dir/dest log")" "上書きされる"
+}
+
 # ---------------------------------------------------------------- 実行
 
 cases=(
 	case_png_to_webp
+	case_png_prefers_smaller_lossless
+	case_png_lossless_failure_is_ignored
 	case_jpeg_to_webp
 	case_uppercase_jpg_to_webp
 	case_tiff_to_webp
@@ -1921,6 +2133,7 @@ cases=(
 	case_run_kept_not_in_list
 	case_run_larger_not_in_list
 	case_applescript_size_text
+	case_applescript_can_write_avif
 	case_applescript_load_settings
 	case_run_no_success_no_list
 	case_run_workdir_contract
@@ -1941,6 +2154,9 @@ cases=(
 	case_run_broken_output_not_in_list
 	case_run_broken_trim_keeps_original
 	case_run_guards_before_delete
+	case_run_error_log
+	case_run_error_log_absent
+	case_applescript_skip_and_log
 )
 
 for c in "${cases[@]}"; do

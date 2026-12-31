@@ -96,6 +96,13 @@ on open droppedItems
 		end try
 	end if
 
+	-- macOS 15 は AVIF を書き出せない。始めても全件が失敗し、理由も画像の破損に
+	-- 見えてしまうので、変換せずに案内する。
+	if theFormat is "avif" and not my canWriteAvif() then
+		display alert "この macOS では AVIF に変換できません" message "AVIF への変換には macOS 26 以降が必要です。元のファイルはそのまま残っています。" & return & return & "アプリをダブルクリックすると、出力形式を WebP / JPEG / PNG に変更できます。" as critical
+		return
+	end if
+
 	-- 入力パスは一時ファイル経由で渡す。数百件ドロップされてもコマンドライン長の
 	-- 上限にかからない。ファイル名に改行を含むものは行がずれて別のファイルを
 	-- 削除する事故になりうるため、変換せずに失敗として扱う。
@@ -119,6 +126,7 @@ on open droppedItems
 	set bytesAfter to ""
 	set succListPath to ""
 	set renListPath to ""
+	set errLogPath to ""
 	set tmpDir to ""
 	set listPath to ""
 	set workDir to ""
@@ -273,6 +281,8 @@ on open droppedItems
 					set succListPath to item 2 of fields
 				else if tagName is "RENAME" and (count of fields) ≥ 2 then
 					set renListPath to item 2 of fields
+				else if tagName is "ERRLOG" and (count of fields) ≥ 2 then
+					set errLogPath to item 2 of fields
 				else if tagName is "FAIL" and (count of fields) ≥ 3 then
 					set end of failedList to (item 2 of fields) & " — " & (item 3 of fields)
 				end if
@@ -318,6 +328,15 @@ on open droppedItems
 		end try
 	end if
 
+	-- 失敗の詳細 (変換ツールのエラー出力) を、直近の 1 回分だけ上書きで残す。
+	-- 作業ディレクトリの中にあるので、消す前に写す。
+	set logSaved to false
+	if errLogPath is not "" then
+		try
+			set logSaved to my saveErrorLog(errLogPath, (POSIX path of (path to library folder from user domain)) & "Logs/Dropvert.log")
+		end try
+	end if
+
 	my removeDir(tmpDir)
 	my removeDir(workDir)
 
@@ -329,7 +348,7 @@ on open droppedItems
 	if cancelled then set msg to "中止 — " & msg
 	-- 出力を捨てて元だけを残したもの (WebP / AVIF のとき)
 	if largerCount > 0 then set msg to msg & " / " & (largerCount as text) & " 件は元より大きくなるため変換せず"
-	if skippedCount > 0 then set msg to msg & " / " & (skippedCount as text) & " 件スキップ"
+	if skippedCount > 0 then set msg to msg & " / " & my skipText(skippedCount, theFormat)
 	if unprocessedCount > 0 then set msg to msg & " / " & (unprocessedCount as text) & " 件未処理"
 	if (count of failedList) > 0 then
 		set msg to msg & " / " & (count of failedList as text) & " 件失敗"
@@ -343,7 +362,9 @@ on open droppedItems
 			display alert "ゴミ箱への移動に失敗" message trashFailed & return & return & "変換後のファイルは生成済みです。元ファイルは手動で削除してください。" as warning
 		end if
 		if (count of failedList) > 0 then
-			display alert "Dropvert: 一部失敗" message msg & return & return & my failureText(failedList) as warning
+			set detail to my failureText(failedList)
+			if logSaved then set detail to detail & return & return & "詳細: ~/Library/Logs/Dropvert.log"
+			display alert "Dropvert: 一部失敗" message msg & return & return & detail as warning
 		else
 			display notification msg with title "Dropvert" sound name "Glass"
 		end if
@@ -405,6 +426,21 @@ on failureText(failedList)
 	return detail
 end failureText
 
+-- 対象外だったものの文言「5 件はすでに WebP」。convert.sh が SKIP を返すのは、
+-- 入力が出力形式と同じ形式のときだけ。通知は長いと省略されるので短くする。
+on skipText(skippedCount, theFormat)
+	if theFormat is "webp" then
+		set formatName to "WebP"
+	else if theFormat is "avif" then
+		set formatName to "AVIF"
+	else if theFormat is "jpeg" then
+		set formatName to "JPEG"
+	else
+		set formatName to "PNG"
+	end if
+	return (skippedCount as text) & " 件はすでに " & formatName
+end skipText
+
 -- 進捗ウィンドウに出す「12 / 40 (30%)」の文字列。
 on progressText(doneCount, totalCount)
 	set pct to 0
@@ -426,6 +462,18 @@ on bundledToolDir()
 		return ""
 	end try
 end bundledToolDir
+
+-- sips が AVIF を書き出せるか。一覧に AVIF があるのに Writable が付いていないときだけ
+-- false を返す。調べられなければ true にして、変換の結果に任せる (使える環境で
+-- 変換を止めてしまわないため)。
+on canWriteAvif()
+	try
+		set avifLine to do shell script "/usr/bin/sips --formats | /usr/bin/grep '^public\\.avif '"
+		return avifLine contains "Writable"
+	on error
+		return true
+	end try
+end canWriteAvif
 
 -- 変換前後の合計サイズ「48.2 MB → 8.4 MB（82.6%削減）」。引数はバイト数の文字列。
 -- 表示のためだけの値なので、おかしければ空を返して件数だけの通知にする。
@@ -501,6 +549,17 @@ on removeFile(p)
 		do shell script "/bin/rm -f " & quoted form of p
 	end try
 end removeFile
+
+-- ログを写せたら true。写せなくても変換の結果には関わらないので、エラーにしない。
+-- 中身は読まない (変換ツールの出力は UTF-8 として正しいとは限らない)。
+on saveErrorLog(srcPath, destPath)
+	try
+		do shell script "/bin/cp " & quoted form of srcPath & " " & quoted form of destPath
+		return true
+	on error
+		return false
+	end try
+end saveErrorLog
 
 on baseName(p)
 	set AppleScript's text item delimiters to "/"

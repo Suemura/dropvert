@@ -18,20 +18,22 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 
 ## ファイル構成と役割
 
-- `Dropvert.applescript` — droplet 本体。`on open` でドロップを受け、入力パスを一時ファイルに書いて `run.sh` を **1 回だけ** バックグラウンドで起動し、進行度を表示しながら完了を待ち、成功分をまとめて `trash.js` に渡し、`RENAME` があれば元の名前へ戻し、結果を通知する。`on run`（ダブルクリック）は `Prefs` をバックグラウンドで起動するだけ。設定の**読み出し**はここに閉じ込め、`run.sh` / `convert.sh` からは読ませない（単体で呼んだときの再現性を保つため）。ここに変換ロジックを書かない
+- `Dropvert.applescript` — droplet 本体。`on open` でドロップを受け、入力パスを一時ファイルに書いて `run.sh` を **1 回だけ** バックグラウンドで起動し、進行度を表示しながら完了を待ち、成功分をまとめて `trash.js` に渡し、`RENAME` があれば元の名前へ戻し、`ERRLOG` があれば `~/Library/Logs/Dropvert.log` へ上書きで写し、結果を通知する。`on run`（ダブルクリック）は `Prefs` をバックグラウンドで起動するだけ。設定の**読み出し**はここに閉じ込め、`run.sh` / `convert.sh` からは読ませない（単体で呼んだときの再現性を保つため）。ここに変換ロジックを書かない
 - `Prefs.swift` — 設定ウィンドウ。`swiftc` でビルドして `Contents/Resources/Prefs` に同梱する。設定を**書くのはここだけ**。保存ボタンは持たず、値を変えた瞬間に `defaults` へ書く。設定項目は `enum Pref` の宣言（`PopUpSpec` / `CheckSpec`）にまとまっており、項目を増やすときはそこに 1 件足してレイアウトに 1 行加える。画面に出す文言は `enum L` に集約する（**このバイナリはアプリのバンドルを持たないため `NSLocalizedString` / `.lproj` が使えない**）。変換・削除・並列制御には一切関わらない
 - `run.sh` — 複数ファイルの変換を `xargs -P` で並列実行し、結果を集約するオーケストレータ。**元ファイルの削除は行わない**。stdout はタブ区切りのサマリ行のみを返す契約:
   - `TMP<TAB>作業ディレクトリ` — 必ず 1 行。呼び出し側が使い終わったら削除する
-  - `CONVERTED<TAB>件数` / `SKIPPED<TAB>件数` / `UNPROCESSED<TAB>件数` — 必ず各 1 行（**入力リストが見つからないときだけは 3 行とも出ず、`TMP` と `FAIL` の 2 行で終わる**。読み手はパースの前に 0 で初期化すること）。`SKIPPED` は変換の対象外だったもの（`.webp` など）、`UNPROCESSED` は `cancel` で着手しなかったもの。利用者に見せる文言を「スキップ」と「未処理」で区別するために分けている
+  - `CONVERTED<TAB>件数` / `SKIPPED<TAB>件数` / `UNPROCESSED<TAB>件数` — 必ず各 1 行（**入力リストが見つからないときだけは 3 行とも出ず、`TMP` と `FAIL` の 2 行で終わる**。読み手はパースの前に 0 で初期化すること）。`SKIPPED` は変換の対象外だったもの（`.webp` など）、`UNPROCESSED` は `cancel` で着手しなかったもの。利用者に見せる文言を「すでに WebP」と「未処理」で区別するために分けている。`SKIP` は入力が出力形式と同じ形式のときだけという前提で、droplet が出力形式の名前から文言を作っている。別の理由で `SKIP` を返すようにするなら文言も直すこと
   - `KEPT<TAB>件数` — 1 件以上のときのみ。`CONVERTED` のうち、元ファイルを残すべきもの（`convert.sh` が `KEEP:` を返したもの）。`LIST` / `BYTES` / `RENAME` には載せない
   - `LARGER<TAB>件数` — 1 件以上のときのみ。元より大きくなるので出力を捨てたもの。`CONVERTED` にも `SKIPPED` にも `FAIL` にも数えない
   - `BYTES<TAB>変換前<TAB>変換後` — `LIST` に載せたファイルの合計サイズ（バイト）。`LIST` があり、**全件のサイズを取れたときのみ**。通知の表示にだけ使い、処理の判断には使わない
   - `LIST<TAB>パス` — `KEPT` 以外の成功が 1 件以上のときのみ。その**元ファイル**（ゴミ箱へ移してよいもの）のパスを NUL 区切りで並べたファイル
   - `RENAME<TAB>パス` — リネーム対象が 1 件以上のときのみ。「出力パス」と「リネーム先」のペアを NUL 区切りで並べたファイル。同じ形式のまま余白だけ削ったときのように、**元ファイルが出力名を占有していた**場合に出る。ゴミ箱へ移したあとに実行すること（元ファイルを残す設定なら実行しない）
+  - `ERRLOG<TAB>パス` — 失敗が 1 件以上のときのみ。失敗ごとに元ファイルのパス・理由・変換ツールのエラー出力を並べたファイル（1 件あたり 1000 文字 × 50 行まで）。作業ディレクトリの中に作るだけで、**`run.sh` は `~/Library/Logs` に触れない**（テストや単体での実行で利用者のログを上書きしないため）
   - `FAIL<TAB>ファイル名<TAB>理由` — 失敗 1 件につき 1 行
 
   第 4 引数に作業ディレクトリを渡せる（省略時は `mktemp`）。呼び出し側が進行度を見張るため。第 5 引数は出力形式（省略時 `webp`）、第 6 引数は余白トリム（省略時 `0`）で、どちらも `convert.sh` にそのまま渡す。作業ディレクトリの中身も契約の一部:
   - `results/` — 1 ファイル完了ごとに 1 件増える。数えれば完了件数になる。結果は `parts/` に書いてから `mv` するので、「開始した件数」ではなく「完了した件数」を表す
+  - `errors/` — `convert.sh` のエラー出力。入力と同じ連番で 1 件 1 ファイル
   - `cancel` — 呼び出し側が作ると、未着手のファイルを変換せず `UNPROCESSED` として終える
   - `exit` — 処理を終えると必ず作られる。呼び出し側の待ちループの終了条件
 - `trash.js` — 渡されたパスを `NSFileManager` でゴミ箱へ移動する JXA スクリプト。失敗したパスを 1 行ずつ stdout に返す（**成功時は `undefined` を返して出力を 0 バイトにする**。空文字列を返すと `osascript` が改行を 1 つ出力してしまい、`xargs` の分割数だけ空行が積み上がって失敗と誤判定される）。**ここを Finder への AppleEvent に置き換えてはいけない**（下記「注意点」参照）
@@ -61,11 +63,15 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   WebP と AVIF へ書き出すときは、EXIF の向き（Orientation）を同じ `Trim --inspect` の答えから取り、2〜8 なら `sips -r` / `-f` で画素を回してからエンコーダに渡す（印は書き出しで捨てられるため）。JPEG と PNG では `sips` が印を引き継ぐので回さない。`Trim` が無ければ向きは無視する。**回せなかったら `FAIL`** にする（倒れた画像で元ファイルをゴミ箱へ送らないため）。向きが付いていても、同じ形式の入力は余白を削るとき以外 `SKIP` のまま
 
   出力形式と同じ形式の入力は、削れる余白があるときだけ変換する（切り出しのための再エンコード）。この判定があるため、`Trim` の呼び出しは `SKIP` の判定より**前**に置いてある。**アニメーション WebP は同形式では常に `SKIP`** する（この経路は `sips` で PNG に中間変換するため 1 フレームに潰れ、アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう）
-- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、`assets/Dropvert.icns` を同梱して `CFBundleIconFile` に指定し、`osacompile` が入れた既定のアイコン（`Assets.car` と `CFBundleIconName`）を消し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
+- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）・`CFBundleDocumentTypes`（`public.image`）・バージョン（`CFBundleShortVersionString` と `CFBundleVersion`。値は `VERSION` から読む）を設定し、`assets/Dropvert.icns` を同梱して `CFBundleIconFile` に指定し、`osacompile` が入れた既定のアイコン（`Assets.car` と `CFBundleIconName`）を消し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
 - `assets/` — Dropvert のアイコン。透明背景付き 1024×1024 PNG が元画像兼 README 用で、ICNS はビルド時にそのまま同梱する。中身は 128〜1024px の 6 種類（`ic07` `ic08` `ic09` `ic10` `ic13` `ic14`）だけで、小さい表示は macOS が縮小する（下記「注意点」参照）。アイコンを変更するときは両方を更新する。実行時・ビルド時の追加ツールは不要
-- `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
+- `VERSION` — バージョン番号（SemVer）を 1 行だけ書いたファイル。**バージョンの唯一の出どころ**で、読んで書き込むのは `build.sh` だけ（`Info.plist` の `CFBundleShortVersionString` と `CFBundleVersion` に同じ値を入れる）。SemVer かどうかは `build.sh` と `lint.sh` の両方が検査する（前者は plist に不正な値を書かないため、後者はビルドせずに気づけるようにするため）。`git describe` を使わないのは、cask がソースの tarball を展開してビルドする経路に `.git` が無いため。読み込みと検証は既存の `.app` を消す**前**に置く
+- `packaging/Casks/dropvert.rb` — Homebrew cask の雛形。**まだどの tap にも公開されていない**（公開時は別リポジトリ `Suemura/homebrew-tap` の `Casks/` へコピーする）。署名・公証を持たないためビルド済みの `.app` は配らず、`preflight_steps` で利用者の手元の `build.sh` を叩く形にしてある（Homebrew の sandbox の中で動くので、`build.sh` が書き込めるのは出力先と一時ディレクトリだけで、ホームは読めない）。ここに書いた `version` が `VERSION` とズレると黙って古いものが配られるため、`lint.sh` が一致を検査する（bundle identifier が 3 箇所に散った件と同じ罠を、注意書きではなく機械で止めている）
+- `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` / `VERSION` と cask の整合を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
 - `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールと、向き 1〜8 の画像の変換のテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数・画像の向き・途中で切れた画像・複数の画像を含むファイル・アプリのアイコンを見る。アプリは起動しない
+- `tests/icon.swift` — `NSWorkspace.shared.icon(forFile:)` が返すアイコンを 16〜256px に描画し、元 PNG と比較する（拡大縮小の補間差は許容）。CI で両 macOS 環境に対して実行する。アプリは起動しない
+- `tests/cask.sh` — cask の雛形を実際にインストールするテスト。コミット済みの内容から GitHub と同じ形の tarball を作り、一時的な tap と一時ディレクトリを使って、`brew style`・インストール・`tests/bundle.sh`・アンインストールを通す。アプリは起動せず、利用者のアプリと設定には触れない。すでに cask で入れている環境では何もせずに失敗する
 - `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールと、それに静的にリンクされたライブラリのライセンス。bundle にも入れる
 - `tests/run.sh` — `convert.sh` 層（1 ファイルの変換）と `run.sh` 層（stdout のサマリ契約・作業ディレクトリの契約・並列度）の自動テスト。素の bash で書き、テストフレームワークは使わない。素材も出力も `mktemp -d` した作業ディレクトリの中だけに作り、**利用者の実ファイルには触れない**。素材は 1 枚の PNG（標準の壁紙、無ければ埋め込みの 8x8 PNG）から `sips` で各形式へ派生させる（アニメーション WebP だけは `webpmux` で作る。`brew install webp` に含まれる）。1 件でも失敗すれば非 0 で終了する。`DROPVERT_TEST_KEEP=1` を付けると作業ディレクトリを残す。ケースは層ごとに 2 つの節に分かれている（`case_run_*` が `run.sh` 層）。余白トリムが要るケースは、矩形を返すだけの `Trim` スタブと `convert.sh` / `run.sh` のコピーを 1 つのディレクトリに揃えて呼ぶ（`make_trim_sandbox`）
 
@@ -84,7 +90,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 
 形式ごとの品質の扱い（`sips` の実測に基づく）:
 
-- WebP — 数値は `cwebp -q N`、`lossless` は `cwebp -lossless`（本当に可逆）
+- WebP — 数値は `cwebp -q N`、`lossless` は `cwebp -lossless`（本当に可逆）。入力が PNG なら、数値のときも可逆を試して小さいほうを採用する（`try_lossless`。図版やスクリーンショットは可逆のほうが小さいことが多い）。元の 8 分の 1 より小さくなった画像（写真など）では時間がかかるだけなので試さない
 - JPEG — 数値は `sips -s formatOptions N`、`lossless` は `best`（可逆圧縮は存在しない）
 - AVIF — 数値は `sips -s formatOptions N`。ただし **`100` と `best` は sips が Error 13 で失敗する**ため、`100` と `lossless` はどちらも `99` に丸める
 - PNG — もともと可逆なので `formatOptions` を渡さない（渡しても無視される）
@@ -134,7 +140,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`・`./tests/cask.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -230,6 +236,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - 40 件程度の HEIC をドロップ → 進捗ウィンドウが出て「N / 全件 (X%)」が単調に増え、完了とともに消えること
 - 1 件だけのドロップでも破綻しないこと
 - 壊れたファイルを 10 件・11 件ドロップ → 10 件なら全件、11 件なら先頭 10 件と「他 1 件」がアラートに出ること
+- 壊れたファイルをドロップ → アラートの末尾に「詳細: ~/Library/Logs/Dropvert.log」が出て、中身が今回の失敗だけになること。続けて正常なファイルだけをドロップしても、ログが変わらないこと
 - 200 件を超えるドロップ → 誤って「ゴミ箱への移動に失敗」が出ないこと
 - `trash.js` を壊したアプリのコピー（`Resources/trash.js` を書き換えて再署名）でドロップ → 「ゴミ箱への移動に失敗」が出て、元ファイルが残ること。失敗検知が生きていることの確認
 - 進捗ウィンドウの「停止」を押す → 変換済みの分だけ元ファイルがゴミ箱へ移動し、通知が「中止 — N 件変換 / M 件未処理」（1 件以上変換できていれば、後ろに変換できた分の合計サイズ）になること。未着手のファイルは変換もされず削除もされないこと
@@ -266,6 +273,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 - 設定を一度も触っていない状態（`defaults delete` 後）でドロップ → WebP / 品質 85 / ゴミ箱へ移動になること
 - `format` を `avif` にしてドロップ → `.avif` が生成されること
+- macOS 15 で `format` を `avif` にしてドロップ → 案内のアラートが出て、元ファイルが残ること
 - `originalAction` を `keep` にしてドロップ → 変換後も元ファイルが残ること
 - `trimPadding` を `on` にしてドロップ → 単色余白が切り落とされること。未設定なら切り落とされないこと
 - 不正な値（`format=bogus` / `quality=999` / `originalAction=nonsense` / `trimPadding=yes`）を書いてドロップ → 既定値で動くこと
@@ -280,6 +288,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - ウィンドウが前面に出る／タイトルバー右上の出力形式ポップアップが見えている
 - スライダーのドラッグ中にキャプションが追随し、離した時点で保存される
 - スライダーを目盛りの名前（低 / 標準 / 高）の真上に合わせると、キャプションにも同じ名前が出る
+- VoiceOver（⌘F5）でスライダーに合わせると「画質」と読み上げられる
 - PNG に切り替えるとスライダーが無効になり、WebP に戻すと元の値で復帰する
 - 「デフォルトに戻す」で 4 項目とも既定値の表示に戻る（余白削除のチェックは外れる）
 - 余白削除のチェックボックスと説明文が、元ファイルのチェックボックスと重ならずに並んでいる
@@ -288,13 +297,16 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 ## 注意点
 
 - **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に JPEG / PNG と、macOS 26 以降の AVIF は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
-- **macOS 15 の `sips` は AVIF を書き出せません**（読み込みのみ。CI の macOS 15.8 で、Apple シリコンと Intel の両方で実測）。`sips --formats` の `public.avif` に `Writable` が付かず、品質や大きさによらず `Error 13` になります。macOS 26 では書き出せます。この環境で AVIF を選ぶと全件が `FAIL` になり、元ファイルは残ります。テストは `tests/quad.sh` の `avif_out` で期待値を切り替えています
+- **macOS 15 の `sips` は AVIF を書き出せません**（読み込みのみ。CI の macOS 15.8 で、Apple シリコンと Intel の両方で実測）。`sips --formats` の `public.avif` に `Writable` が付かず、品質や大きさによらず `Error 13` になります。macOS 26 では書き出せます。この環境で AVIF を選ぶと、droplet は変換を始めずに案内を出します（`canWriteAvif`）。`convert.sh` を単体で呼ぶと `FAIL` になります。テストは `tests/quad.sh` の `avif_out` で期待値を切り替えています
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
 - **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。入力の切れは `Trim --inspect` が調べます。出力のうちこの 3 形式は、エンコーダの終了コードと一時ファイル経由の `cp` の終了コードが頼りなので、どちらも外さないでください
 - **エンコーダの出力を予約済みの出力ファイルへ直接書かせないでください**（`sips` も `cwebp` / `gif2webp` も）。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `cp` しています
 - **一時ファイルから出力への `cp` を `mv` に戻さないでください**。出力先が別のボリューム（外付けディスクなど）だと、macOS の `mv` は宛先を消してから作り直します。その間は `noclobber` の予約が外れるので、並列に走る別のプロセスが同じ名前を掴み、片方の出力が失われたまま元ファイルが両方ともゴミ箱へ行きえます
 - **テスト素材が小さいと、出力のほうが大きくなって `LARGER` になります**。変換の成功を見るケースでは `tests/quad.sh` の `pad_file` で素材を大きくしてください。途中で切る素材に使うと詰め物しか欠けず、切れた画像の検査になりません
+- **`pad_file` で大きくした PNG では、可逆の WebP が試されません**（元の 8 分の 1 より小さくなるため）。この経路を見るテストは `tests/run.sh` の `make_dots` を使ってください
 - **`set -u` の下で空配列を展開しないでください**。macOS の `/bin/bash` は 3.2 で、`arr=()` に対する `"${arr[@]}"` が `unbound variable` になります。`convert.sh` の `sips` オプション配列は必ず 1 要素以上を持たせ、`build.sh` の `swiftc_sdk` は空になりうるので `${arr[@]+"${arr[@]}"}` で展開しています。**`bash -n` では検出できません**（実行して初めて落ちます）。しかもこの環境では `swiftc` が Xcode のライセンス未同意で落ちてフォールバック側（配列に要素がある）を通るため、ライセンス同意済みの環境でしか露見しません。`swiftc` のスタブを PATH の先頭に置いて確かめられます
+- **macOS 26 では、ICNS を差し替えただけではアイコンが変わりません**。`osacompile` が既定のアイコンを `Assets.car` にも入れ、`Info.plist` の `CFBundleIconName` で指すためで、こちらが `CFBundleIconFile` より優先されます。`build.sh` は署名の前に両方を消しています
+- **`Dropvert.icns` に 128px 未満の画像を足さないでください**。PNG のまま入れると（`icp4` `icp5` `ic11` など）、16px と 32px が砂嵐のように壊れて表示されます（macOS 15 と 26 で実測）。`iconutil` で作った ICNS は壊れませんが、macOS 26 では小さい表示だけ灰色の枠の中に縮んで表示されます。`sips` で読めても、表示が正しい証拠にはなりません。確かめるときは、ビルドしたアプリを `NSWorkspace.shared.icon(forFile:)` で取り出し、小さいサイズに描画してください
 - **ビルド後に bundle の中身を書き換えたら必ず再署名してください**。`osacompile` はアプリに ad-hoc 署名を付けます。その後 `Info.plist` や `Resources/` を変更すると署名が壊れ、`codesign --verify` が `invalid Info.plist (plist or signature have been modified)` を返す状態になります。この状態のアプリは macOS から不正扱いされ、**TCC の権限ダイアログが表示されないまま権限が拒否されます**（AppleEvents ならエラー -1743）。`build.sh` は最後に `codesign --force --sign -` を実行して検証まで行います
 - **`sips` は範囲外の `--cropOffset` をエラーにせず黙ってクランプします**。矩形が壊れていても「変換成功」になり、**別の絵になった出力で元ファイルがゴミ箱へ行きます**。`Trim` に元画像の寸法まで返させ、`convert.sh` が範囲内に収まることを確かめてから渡しているのはこのためです。検証を外さないでください
 - **`sips` の `--cropOffset` は「Y X」の順で、左上を原点として扱います**。`sips --help` の `offsetY offsetH` という表記は当てになりません（実測で確認）。`cwebp -crop <x> <y> <w> <h>` も左上原点で、両者の座標系は一致します。EXIF の Orientation は `CGImageSource` / `cwebp` / `sips` のいずれも適用しないため、生ピクセル座標で測った矩形をそのまま渡せます（`sips` は BMP のように印を持てない形式へ書き出すときだけ適用します）
@@ -330,8 +342,6 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **`DispatchWorkItem` は `cancel()` したあと `perform()` しても本体が実行されません**。設定の遅延書き込みを「work item に持たせて flush で perform」する形にすると、**スライダーを動かして 0.2 秒以内にウィンドウを閉じた値が黙って消えます**。書き込む値そのものを保持してください
 - **`NSApp.terminate` ではウィンドウの `windowWillClose` が呼ばれません**。⌘W / ⌘Q を自前で拾って terminate する構成では、`applicationWillTerminate` でも遅延中の書き込みを flush する必要があります
 - **`NSTitlebarAccessoryViewController` の view は frame でサイズを与えてください**。素の `NSView` は intrinsic size を持たないため、Auto Layout の制約だけで組むと幅 0 に潰れ、**何も表示されないのにエラーも出ません**
-- **macOS 26 では、ICNS を差し替えただけではアイコンが変わりません**。`osacompile` が既定のアイコンを `Assets.car` にも入れ、`Info.plist` の `CFBundleIconName` で指すためで、こちらが `CFBundleIconFile` より優先されます。`build.sh` は署名の前に両方を消しています
-- **`Dropvert.icns` に 128px 未満の画像を足さないでください**。PNG のまま入れると（`icp4` `icp5` `ic11` など）、16px と 32px が砂嵐のように壊れて表示されます（macOS 15 と 26 で実測）。`iconutil` で作った ICNS は壊れませんが、macOS 26 では小さい表示だけ灰色の枠の中に縮んで表示されます。`sips` で読めても、表示が正しい証拠にはなりません。確かめるときは、ビルドしたアプリを `NSWorkspace.shared.icon(forFile:)` で取り出し、小さいサイズに描画してください
 - **`Contents/Resources/` に置いた実行バイナリは通常のリソースとして封印されます**（`CodeResources` に `hash` / `hash2` だけが載り、`cdhash` を持つ nested code にはならない）。そのため `codesign --verify --deep --strict` は通ります。ただし bundle の署名より**前に**バイナリを個別に ad-hoc 署名してください。署名後に中身を差し替えると bundle の署名が壊れます（上の落とし穴と同じ）
 - **Xcode のライセンスに同意していない環境では `/usr/bin/swiftc` も `xcrun` も落ちます**（`You have not agreed to the Xcode license agreements`）。Command Line Tools の `swiftc` は使えますが、`xcrun` 経由で SDK を解決できないため `-sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` を明示する必要があります。`build.sh` はこの順で自動的にフォールバックします
 - **設定ウィンドウの `NSApplication.activationPolicy` は `.accessory` です**。`.regular` にすると Dock に Dropvert とは別のアイコンがもう 1 つ出ます。代わりにメニューバーを持たないため、⌘W / ⌘Q は `NSEvent.addLocalMonitorForEvents` で自前で拾っています
@@ -345,6 +355,9 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - `display notification` は失敗しても例外を投げないことがあります。処理の成否をこれで判断しないでください
 - **macOS のツールが書き出す TIFF はタイル形式で、`cwebp` が読めません**（`TIFF tile dimension (512 x 512) is too large.`）。`sips` や Preview で作った TIFF がこれに当たります。`convert.sh` は TIFF を `sips` で PNG に中間変換してから `cwebp` に渡す経路に回しています。`cwebp` へ直接渡す形に戻さないでください（タイルでもストリップでも読めるのは `sips` を通す経路だけです）
 - **`NSFileManager` の `trashItemAtURL` は GUI セッションがなくても動きます**。GitHub Actions の `macos-latest`（SSH セッションすら無い状態）で実測したところ、ファイルは `~/.Trash` へ移動し、`trash.js` は成功どおり 0 バイトを返しました。ゴミ箱への移動を CI のテストに含めても構いません（Finder への AppleEvent だったら権限が無くて動きません）
+- **GitHub の tarball は「`dropvert-<版>/`」のフォルダに包まれていて、Homebrew はそれを剥がしません**。cask から `build.sh` を直下のパスで呼ぶと見つからずに失敗します。タグ名の `v` はフォルダ名に付きません
+- **ダウンロードしたソースの検疫属性は、`cp` でアプリの中へ写ります**（`cp -X` を付けても残りました。macOS 26 で実測）。`build.sh` は署名の前に、作ったアプリに対してだけ `xattr -cr` を実行して外しています
+- **cask の書き方は Homebrew の版上げで変わります**。`preflight do` と `url` の `verified:` は非推奨になり、`--no-quarantine` は無くなりました。リリース前に最新の Homebrew で `./tests/cask.sh` を通してください
 - **`lint.sh` は shellcheck / shfmt が無いと `SKIP` して exit 0 を返します**。CI でそのまま使うと「入っていないから緑」になるため、ワークフロー側で `command -v` による存在確認と、ログに `SKIP` が出たら失敗させる歯止めを置いています。`lint.sh` 側に strict モードを足していないのは、ローカルでは brew を必須にしたくないためです
 - **シェルのコメントの最初の単語を `shellcheck` にしないでください**。shellcheck はコメント先頭の `shellcheck` を directive として解釈しようとし、続きが `key=value` の形でないと SC1073 / SC1072 のエラーになります（日本語の説明文でも同様）。また directive 行に `--` などで理由を続けて書くのも同じエラーになります。disable の理由は directive の**前の行**に、`shellcheck` という単語を行頭以外に置いて書いてください（`lint.sh` と `run.sh` で実際に 2 回踏んだ罠です）
 

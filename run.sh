@@ -27,6 +27,9 @@
 #                                         元ファイルが出力名を占有していた場合 (同じ形式のまま
 #                                         余白だけ削ったときなど) に出る。ゴミ箱へ移したあとで
 #                                         実行すること。元ファイルを残す設定なら実行しない
+#   ERRLOG<TAB><パス>                     失敗が 1 件以上のときのみ。失敗ごとに、元ファイルのパス・理由・
+#                                         変換ツールのエラー出力を並べたファイル。作業ディレクトリの
+#                                         中にあるので、残したければ削除する前に写すこと
 #   FAIL<TAB><ファイル名><TAB><理由>      失敗 1 件につき 1 行
 #
 # ただし入力リストが見つからないときだけは、TMP と FAIL の 2 行で終わる
@@ -64,7 +67,7 @@ else
 	tmp=$(mktemp -d -t dropvert)
 fi
 printf 'TMP\t%s\n' "$tmp"
-mkdir -p "$tmp/inputs" "$tmp/parts" "$tmp/results"
+mkdir -p "$tmp/inputs" "$tmp/parts" "$tmp/results" "$tmp/errors"
 
 # どんな終わり方をしても exit を残す。これが無いと呼び出し側の待ちループが抜けられない。
 mark_done() { : >"$tmp/exit" 2>/dev/null || true; }
@@ -106,7 +109,8 @@ fi
 # mv は同一ディレクトリ内でアトミックなので、results/ の件数は
 # 「開始した件数」ではなく「完了した件数」になる（進行度がずれない）。
 # cancel があれば変換せず CANCELLED を返す。中断でも「変換に失敗したファイル」を
-# 作らない。CANCELLED を SKIP と分けているのは、利用者に見せる文言を
+# 作らない。エラー出力は結果に混ざらないよう、errors/ に 1 入力 1 ファイルで受ける。
+# CANCELLED を SKIP と分けているのは、利用者に見せる文言を
 # 「対象外」と「未処理」で区別できるようにするため。
 # $1 等は子プロセスの bash が展開する位置引数で、シングルクォートは
 # 意図的（親シェルで展開させない）。SC2016 はその指摘なので無効化する。
@@ -118,7 +122,7 @@ seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
 	else
 		src=""
 		IFS= read -r src <"$2/inputs/$idx"
-		"$3" "$src" "$4" "$5" "$6" >"$2/parts/$idx" 2>/dev/null
+		"$3" "$src" "$4" "$5" "$6" >"$2/parts/$idx" 2>"$2/errors/$idx"
 	fi
 	exec mv -f "$2/parts/$idx" "$2/results/$idx"
 ' _ {} "$tmp" "$converter" "$q" "$fmt" "$trim"
@@ -138,6 +142,28 @@ renlist="$tmp/rename.list"
 : >"$succlist"
 : >"$outlist"
 : >"$renlist"
+errlog="$tmp/errors.log"
+: >"$errlog"
+logged=0
+
+# 失敗 1 件ぶんの記録を errors.log に足す。変換ツールが大量に出力しても
+# ログが膨らまないよう、1 件あたり 1000 文字 x 50 行で打ち切る。
+# 記録できなくても、集約の結果には影響させない。
+log_failure() {
+	# <元ファイルのパス> <理由> <エラー出力のファイル>
+	local line="" n=0
+	{
+		[ "$logged" = "1" ] || printf '出力形式: %s / 画質: %s / 余白の削除: %s\n' "$fmt" "$q" "$trim"
+		printf '\n%s\n理由: %s\n' "${1:--}" "$2"
+		if [ -s "$3" ]; then
+			while [ "$n" -lt 50 ] && { IFS= read -r -n 1000 line || [ -n "$line" ]; }; do
+				printf '%s\n' "$line"
+				n=$((n + 1))
+			done <"$3"
+		fi
+	} 2>/dev/null >>"$errlog"
+	logged=1
+}
 
 i=1
 while [ "$i" -le "$total" ]; do
@@ -212,6 +238,7 @@ while [ "$i" -le "$total" ]; do
 		while [ "${base%/}" != "$base" ]; do base="${base%/}"; done
 		base="${base##*/}"
 		printf 'FAIL\t%s\t%s\n' "${base:--}" "${reason//$'\t'/ }"
+		log_failure "$src" "$reason" "$tmp/errors/$idx"
 	fi
 done
 
@@ -235,6 +262,9 @@ if [ "$larger" -gt 0 ]; then
 fi
 if [ "$renames" -gt 0 ]; then
 	printf 'RENAME\t%s\n' "$renlist"
+fi
+if [ -s "$errlog" ]; then
+	printf 'ERRLOG\t%s\n' "$errlog"
 fi
 listed=$((converted - kept))
 if [ "$listed" -gt 0 ]; then

@@ -433,6 +433,28 @@ if [ "${#turn[@]}" -gt 0 ]; then
 	fi
 fi
 
+# 画質 N の出力 ($encoded) より可逆のほうが小さければ、そちらに差し替える。
+# 図版やスクリーンショットでは可逆のほうが小さいことが多く、文字もにじまない。
+# できなくても画質 N の出力があるので、失敗にはしない。
+#
+# 写真では可逆が勝つ見込みがなく時間だけかかるので、画質 N で 8 分の 1 より小さく
+# なった画像では試さない (実測で可逆が勝ったのは、縮み方が約 5 分の 1 までの画像)。
+try_lossless() {
+	local lossless="$tmpdir/lossless.webp" sizes
+	sizes=$(/usr/bin/stat -L -f %z -- "$in" "$encoded" 2>/dev/null) || return 0
+	case "$sizes" in
+	[0-9]*$'\n'[0-9]*) ;;
+	*) return 0 ;;
+	esac
+	[ "${sizes%%$'\n'*}" -le $((${sizes#*$'\n'} * 8)) ] || return 0
+	cwebp -quiet -lossless ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$lossless" >/dev/null 2>&1 || return 0
+	sizes=$(/usr/bin/stat -L -f %z -- "$lossless" "$encoded" 2>/dev/null) || return 0
+	[ "${sizes%%$'\n'*}" -lt "${sizes#*$'\n'}" ] || return 0
+	# 壊れた出力は小さいので、確かめずに選ぶと変換全体が失敗になる
+	is_readable_output "$lossless" || return 0
+	encoded="$lossless"
+}
+
 # 予約した $out に直接書かせない。途中で失敗したり強制終了されたりすると、壊れた
 # 非 0 バイトのファイルが残る。どの形式も一時ディレクトリに書いてから写す。
 make_tmpdir
@@ -448,6 +470,10 @@ webp)
 	case "$inext" in
 	png | jpg | jpeg | jpe)
 		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$encoded" 2>&1) || rc=$?
+		# $inext ではなく $ext で見る。向きを直した JPEG も $inext は png になる
+		if [ "$ext" = "png" ] && [ "$q" != "lossless" ] && [ "$rc" -eq 0 ]; then
+			try_lossless
+		fi
 		;;
 	gif)
 		if command -v gif2webp >/dev/null 2>&1; then
