@@ -12,7 +12,7 @@
 | `run.sh` | 上に加えて、進行度の表示 |
 | `Dropvert.applescript` / `trash.js` | 基本のケース、並列化、画像を複数含むファイル、透過画像と大きくなる画像、進行度の表示、同じ形式のまま余白だけ削る経路、同梱の WebP ツールの選択、設定 |
 | `Prefs.swift` | 設定、設定ウィンドウの見た目 |
-| `build.sh` / 同梱ツール | 同梱の WebP ツールの選択。あわせて `codesign --verify --deep --strict` と `./tests/bundle.sh` |
+| `build.sh` / 同梱ツール | 同梱の WebP ツールの選択、zip からのインストール。あわせて `codesign --verify --deep --strict` と `./tests/bundle.sh` |
 
 ## CI で確認できないもの
 
@@ -159,6 +159,14 @@ defaults delete io.github.suemura.dropvert trimPadding   # 触ったキーだけ
 
 - `Resources/webp/` を消したコピー、`gif2webp` だけを壊したコピー → どちらも Homebrew のものに切り替わり、PNG と GIF を変換できること
 - `basePath` から Homebrew の場所を外したコピー → 同梱版だけで変換できること。さらに `Resources/webp/` も消すと、案内のアラートが出て元ファイルが残ること
+
+## zip からのインストール
+
+リリースの `Dropvert.zip` を**ブラウザで**ダウンロードして確かめます（`curl` では検疫属性が付かず、警告が出ません）。公開前なら、Actions の実行結果にある `Dropvert.zip` を使います（zip の中に zip が入っています。「対応していないフォーマットです」と出たら閉じて、取り出された内側の zip を開きます。リリースの zip は二重になりません）。
+
+- README の「zip をダウンロードして入れる」の手順どおりに開けること。警告が「壊れているため開けません」にならないこと
+- 許可した後に `/tmp` の画像をドロップ → 変換され、元ファイルがゴミ箱へ行くこと。もう一度ドロップしても警告が出ないこと
+- ダブルクリックで設定ウィンドウが開くこと
 
 ## 設定
 

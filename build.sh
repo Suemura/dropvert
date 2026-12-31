@@ -51,7 +51,7 @@ if [ ! -s "$src_dir/assets/Dropvert.icns" ]; then
 fi
 cp "$src_dir/assets/Dropvert.icns" "$build_tmp/Dropvert.icns"
 
-# 配布用ではなくローカルビルドなので、universal 化はせずネイティブのみ。
+# 対応するのは Apple シリコンだけなので、universal 化はせずネイティブのみ。
 # 配列の展開が ${arr[@]+"${arr[@]}"} なのは、bash 3.2 の set -u では
 # 空配列の "${arr[@]}" が unbound variable になるため (swiftc がそのまま
 # 使える環境では swiftc_sdk が空になる)。

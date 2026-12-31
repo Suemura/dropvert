@@ -1,13 +1,13 @@
 # Homebrew cask の雛形。
 #
-# これは「置いてあるだけ」のファイルで、まだどの tap にも公開されていない。
-# 公開するときは Suemura/homebrew-tap リポジトリの Casks/ へ、値を埋めたものを置き、
-# `brew install --cask suemura/tap/dropvert` で入る形にする。
+# Homebrew が読むのはこのファイルではなく、Suemura/homebrew-tap リポジトリの Casks/ に
+# 置いたもの (`brew install --cask suemura/tap/dropvert`)。リリースのたびに、値を埋めた
+# ものをそちらへ写す。
 #
-# 配布物ではなくソースから利用者の手元でビルドする形にしているのは、
+# リリースの Dropvert.zip を使わず、利用者の手元でビルドする形にしているのは、
 # Apple Developer Program の証明書による署名と公証（notarization）を持たないため。
-# ビルド済みの .app をダウンロードさせると quarantine 属性が付き、
-# 「開発元を確認できないため開けません」になる。ad-hoc 署名は公証の代わりにならない。
+# ビルド済みの .app をダウンロードさせると quarantine 属性が付き、初回に
+# 「開いていません」と止められる。手元で作ればこの手間が要らない。
 #
 # version は VERSION ファイルと必ず一致させること。ズレていたら lint.sh が落ちる。
 # 書き換えたら tests/cask.sh で実際にインストールできることを確かめる。
@@ -18,7 +18,7 @@
 # 手順は CONTRIBUTING.md の「リリース」節を参照。
 
 cask "dropvert" do
-  version "0.1.0"
+  version "0.1.1"
   sha256 "REPLACE_WITH_SHA256"
 
   url "https://github.com/Suemura/dropvert/archive/refs/tags/v#{version}.tar.gz"

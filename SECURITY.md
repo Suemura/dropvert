@@ -11,7 +11,7 @@
 
 ## 対象
 
-修正するのは最新の `main` だけです。古い版には修正を配布しないので、更新してビルドし直してください。
+修正は最新の `main` に入れ、新しい版として公開します。古い版には修正を配布しないので、[最新版](https://github.com/Suemura/dropvert/releases/latest)に更新してください。
 
 たとえば次のような問題が対象です。
 
@@ -23,4 +23,4 @@
 
 ## In English
 
-Please do not put details in a public issue. If the [Security tab](https://github.com/Suemura/dropvert/security) shows a "Report a vulnerability" button, use it. Otherwise, open an issue that says only that you want to report a security problem, and we will reply with a private way to send the details. Only the latest `main` is supported.
+Please do not put details in a public issue. If the [Security tab](https://github.com/Suemura/dropvert/security) shows a "Report a vulnerability" button, use it. Otherwise, open an issue that says only that you want to report a security problem, and we will reply with a private way to send the details. Only the latest release is supported.

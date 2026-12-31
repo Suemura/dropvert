@@ -28,7 +28,34 @@ WebP への変換に使うツールはアプリに同梱しているので、別
 
 ## インストール
 
-ビルド済みのアプリは配布していないので、手元でビルドします。ビルドには Command Line Tools（または Xcode）が必要です。
+次のどれか 1 つの方法で入れてください。入れたあとは、`Dropvert.app` を Dock やデスクトップに置いておくと使いやすくなります。
+
+### Homebrew で入れる
+
+[Homebrew](https://brew.sh/ja/) を使っているなら、この方法が簡単です。
+
+```sh
+brew install --cask suemura/tap/dropvert
+```
+
+手元の Mac でビルドするため、Command Line Tools（`xcode-select --install`）が必要です。その代わり、初回の警告は出ません。更新は `brew upgrade --cask dropvert`、削除は `brew uninstall --cask dropvert` です。
+
+### zip をダウンロードして入れる
+
+1. [Dropvert.zip](https://github.com/Suemura/dropvert/releases/latest/download/Dropvert.zip) をダウンロードして展開し、`Dropvert.app` を「アプリケーション」フォルダへ移す
+2. `Dropvert.app` をダブルクリックする。「"Dropvert"は開いていません」と表示されるので、「完了」を押す（**「ゴミ箱に入れる」は押さない**）
+3. 「システム設定」→「プライバシーとセキュリティ」を開き、下のほうにある Dropvert の「このまま開く」を押す
+4. 確認の画面でもう一度「このまま開く」を押し、Mac のパスワードなどで許可する
+
+警告が出るのは、Apple の公証（有料の開発者登録が必要な審査）を受けていないためです。許可は初回だけで済みますが、新しい版に入れ替えたときは、もう一度必要になることがあります。ターミナルを使うなら、2〜4 の代わりに次のコマンドでも開けるようになります。
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Dropvert.app
+```
+
+### ソースからビルドする
+
+Command Line Tools（または Xcode）が必要です。
 
 ```sh
 xcode-select --install   # 未インストールの場合
@@ -38,8 +65,6 @@ cd dropvert
 ```
 
 `~/Applications/Dropvert.app` が生成されます。出力先を変えたい場合は `./build.sh /Applications` のように引数で指定してください。初回だけ、同梱する WebP ツール（約 5 MB）を Google の配布元からダウンロードします。
-
-生成された `Dropvert.app` を Dock やデスクトップに置いておくと使いやすくなります。
 
 ## 使い方
 
@@ -56,7 +81,7 @@ cd dropvert
 
 Finder で画像を右クリックし、「このアプリケーションで開く」から Dropvert を選んでも変換できます。複数の画像を選んでまとめて変換することもできます。ドロップしたときと同じく、確認なしで変換が始まり、元ファイルはゴミ箱へ移動します。
 
-- 一覧に Dropvert が出ないときは、一度アプリをダブルクリックして開いてください。ビルドした直後は、まだ macOS に登録されていないことがあります
+- 一覧に Dropvert が出ないときは、一度アプリをダブルクリックして開いてください。入れた直後は、まだ macOS に登録されていないことがあります
 - 「常にこのアプリケーションで開く」にはしないでください。画像をダブルクリックするたびに変換され、元ファイルがゴミ箱へ移動します
 
 ## 元ファイルが残る場合

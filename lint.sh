@@ -19,6 +19,7 @@ shell_files=(
 	"$here/tests/bundle.sh"
 	"$here/tests/quad.sh"
 	"$here/tests/cask.sh"
+	"$here/tests/zip.sh"
 )
 
 fail=0

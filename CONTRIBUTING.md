@@ -46,7 +46,7 @@ dropvert/
 ├── VERSION               # バージョン番号（build.sh が Info.plist に書き込む）
 ├── packaging/
 │   └── Casks/
-│       └── dropvert.rb   # Homebrew cask の雛形（未公開。「リリース」を参照）
+│       └── dropvert.rb   # Homebrew cask の雛形（「リリース」を参照）
 ├── tests/                # 自動テスト（開発用。アプリには同梱されない）
 ├── docs/
 │   └── manual-testing.md # 手で確かめる項目の一覧
@@ -185,7 +185,9 @@ git tag v0.2.0 && git push origin v0.2.0
 
 1. タグ名が `VERSION` と一致し、タグのコミットが `main` に入っていることを確かめる
 2. macOS 15 と最新版で、CI と同じチェック・テスト・ビルドを行う
-3. 変更点の一覧と、`sha256` を埋めた `dropvert.rb`（Homebrew cask）を付けてリリースを公開する
+3. 検査を通ったアプリ（`Dropvert.zip`）と、`sha256` を埋めた `dropvert.rb`（Homebrew cask）を付け、変更点の一覧を書いてリリースを公開する
+
+公開されたら、添付の `dropvert.rb` を [Suemura/homebrew-tap](https://github.com/Suemura/homebrew-tap) の `Casks/` に上書きします。これを忘れると、Homebrew では古い版が入り続けます（雛形そのものは `sha256` が空いたままなので、写さないでください）。
 
 途中で失敗したときは、リリースは公開されません。
 
@@ -193,15 +195,7 @@ git tag v0.2.0 && git push origin v0.2.0
 - コードの修正が要るなら、修正を `main` にマージしてから、タグを消して打ち直します（`git push --delete origin v0.2.0 && git tag -d v0.2.0`）
 - 公開したあとはタグを動かさず、版を上げて出し直します。cask の `sha256` が合わなくなるためです
 
-ビルド済みの `.app` は配布していません。Apple Developer Program の証明書による署名と公証（notarization）を持たないため、ダウンロードした `.app` は Gatekeeper に阻まれてしまいます（ad-hoc 署名は公証の代わりになりません）。代わりに、利用者の手元でソースからビルドする Homebrew cask を用意する方針です。
-
-`packaging/Casks/dropvert.rb` は**まだどの tap にも公開していない雛形**です。公開するときは、別リポジトリ `Suemura/homebrew-tap` の `Casks/` に、リリースに添付された `dropvert.rb` を置いてください（雛形そのものは `sha256` が空いたままです）。公開後は次のコマンドで入る想定です。
-
-```sh
-brew install --cask suemura/tap/dropvert
-```
-
-対象は Apple シリコンと macOS 15 以降です。WebP ツールはアプリに同梱されるため、`webp` formula には依存しません。`git clone` して `~/Applications` に入れたものがある場合は、アプリが 2 つ並ぶので古い方を削除してください。
+`Dropvert.zip` は macOS 15 のランナーで作ります。対応する最も古い macOS に合わせ、新しい macOS にしか無い機能への依存を避けるためです。Apple Developer Program の証明書による署名と公証（notarization）は付けていないので、ダウンロードした利用者は初回に「システム設定」で許可する必要があります（手順は README.md）。Homebrew cask は利用者の手元でビルドするため、この許可が要りません。
 
 雛形を実際にインストールできるかは、次のコマンドで確認できます（コミット済みの内容を使い、一時ディレクトリへ入れてから消します。CI でも実行します）。
 

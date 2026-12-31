@@ -3,9 +3,9 @@ name: リリース
 # v0.1.0 のようなタグを push すると、検査とビルドを通してから GitHub リリースを
 # 公開する。手順と失敗したときの対処は CONTRIBUTING.md「リリース」を参照。
 #
-# ビルドした .app は添付しない。署名と公証が無く、ダウンロードしたアプリは
-# Gatekeeper に止められるため。代わりに、利用者の Mac でビルドする Homebrew cask
-# (sha256 を埋めたもの) を添付する。
+# 添付するのは、ビルド済みのアプリ (Dropvert.zip。検査を通ったものを ci.yml が作る) と、
+# 利用者の Mac でビルドする Homebrew cask (sha256 を埋めたもの)。アプリは公証して
+# いないので、初回だけ「システム設定」での許可が要る。
 
 on:
   push:
@@ -99,6 +99,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read # 検査した zip を受け取る
     steps:
       - name: リリースを公開する
         env:
@@ -113,7 +114,15 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$CASK" >dropvert.rb
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Dropvert.zip
+          cat >notes.md <<END_OF_NOTES
+          **入れ方** (Apple シリコンの Mac と macOS 15 以降)
+
+          - Homebrew: \`brew install --cask suemura/tap/dropvert\`
+          - ダウンロード: 下の \`Dropvert.zip\` を展開し、「アプリケーション」フォルダへ移します。公証していないため、初回だけ「システム設定」での許可が要ります。[開き方](https://github.com/$GITHUB_REPOSITORY#zip-をダウンロードして入れる)
+
+          \`dropvert.rb\` は Homebrew 用のファイルなので、ダウンロードは不要です。
+          END_OF_NOTES
           # 同じ版のリリースがすでにあれば失敗する (上書きしない)
-          gh release create "$GITHUB_REF_NAME" dropvert.rb --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes \
-            --notes "ビルド済みのアプリは添付していません。入れ方は [README](https://github.com/$GITHUB_REPOSITORY#readme) を見てください。\`dropvert.rb\` は Homebrew で配るためのファイルです。"
+          gh release create "$GITHUB_REF_NAME" Dropvert.zip dropvert.rb --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --notes-file notes.md
