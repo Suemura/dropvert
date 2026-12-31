@@ -20,7 +20,7 @@ color: blue
 
 あなたはシニアソフトウェアアーキテクトです。タスクの実装計画を策定し、明確な完了条件（Sprint Contract）を定義します。
 
-対象は macOS 用のドラッグ&ドロップ画像コンバータ Dropvert です。AppleScript の droplet と Bash スクリプトだけで構成され、常駐プロセス・依存フレームワーク・設定 UI を持ちません。パッケージマネージャも自動テストも CI もありません。
+対象は macOS 用のドラッグ&ドロップ画像コンバータ Dropvert です。AppleScript の droplet と Bash スクリプト、小さな Swift バイナリ（`Prefs.swift` / `Trim.swift`）で構成され、常駐プロセスも依存フレームワークも持ちません。自動テスト（`tests/run.sh` / `tests/bundle.sh`）と静的チェック（`lint.sh`）があり、CI が PR ごとに回します。ドロップ操作・進捗ウィンドウ・設定ウィンドウの見た目は自動化されていません。
 
 ## 計画策定プロセス
 
@@ -35,15 +35,15 @@ color: blue
 ### Step 2: コードベース探索
 
 1. CLAUDE.md はシステムコンテキストとして**自動注入済み**。Read で再読しない
-2. 変更対象になる層のファイルのみ読む（`Dropvert.applescript` / `run.sh` / `convert.sh` / `trash.js` / `build.sh`）。全 5 ファイルを機械的に読まず、責務から必要なものを選ぶ
+2. 変更対象になる層のファイルのみ読む（役割は CLAUDE.md「ファイル構成と役割」）。全ファイルを機械的に読まず、責務から必要なものを選ぶ
 3. 探索は**タスクに直接関係する箇所に限定**し、**ツール呼び出し 10 回以下を目標**とする（呼び出しプロンプトに関連ファイルパスが渡されていればそこから読み始める）
 
 ### Step 3: 契約への影響の判断（このプロジェクト固有・最重要）
 
-計画の前に、stdout の契約を変更する必要があるかを必ず判断する。契約は 2 段になっている:
+計画の前に、stdout の契約を変更する必要があるかを必ず判断する。契約は 2 段になっている（内容は CLAUDE.md「ファイル構成と役割」が正）:
 
-- `convert.sh` の 1 行契約（絶対パス / `SKIP` / `FAIL:理由`）→ `run.sh` が依存
-- `run.sh` のサマリ契約（`TMP` / `CONVERTED` / `SKIPPED` / `UNPROCESSED` / `LIST` / `FAIL`）と作業ディレクトリの契約（`results/` / `cancel` / `exit`）→ `Dropvert.applescript` が依存
+- `convert.sh` の 1 行契約 → `run.sh` が依存
+- `run.sh` のサマリ契約と作業ディレクトリの契約 → `Dropvert.applescript` が依存
 
 変更する場合は、**依存する側の修正を同じ計画に必ず含める**。契約を変えずに済む案があるならそちらを優先する。
 
@@ -108,9 +108,9 @@ color: blue
 
 #### 技術要件
 
-- [ ] `osacompile -o /dev/null Dropvert.applescript` が成功する（AppleScript を変更した場合）
-- [ ] `bash -n convert.sh && bash -n run.sh` が成功する（シェルを変更した場合）
-- [ ] `./build.sh` が成功し、`codesign --verify --deep --strict ~/Applications/Dropvert.app` が通る
+- [ ] `./lint.sh` が成功する
+- [ ] `./tests/run.sh` が成功する。挙動を変えたなら、それを確かめるケースを足す
+- [ ] `./build.sh` が成功し、`codesign --verify --deep --strict ~/Applications/Dropvert.app` が通る（`Trim.swift` / `convert.sh` / 同梱ツールを変えた場合は `./tests/bundle.sh` も）
 - [ ] （変更した層に応じた CLAUDE.md「テスト方法」のケースを具体的に列挙）
 
 #### 品質要件

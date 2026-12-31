@@ -89,7 +89,7 @@ for n in 1 2 3 4 5 6 7 8; do
 	check "$n $n" "$(orient "$work/o$n.jpg") $(orient "$work/h$n.heic")" \
 		"(前提) 向き $n の素材"
 	for f in "o$n.jpg" "h$n.heic"; do
-		for fmt in webp avif; do
+		for fmt in webp $avif_out; do
 			out=$("$res/convert.sh" "$work/$f" 85 "$fmt")
 			# 印が残っていると、表示のときにもう一度回ってしまう
 			check "$(expected_corners "$n") 1" "$(corners "$out") $(orient "$out")" \
@@ -110,7 +110,12 @@ sips -s format png -p 200 280 --padColor FFFFFF "$work/quad.png" --out "$work/cu
 sips -s format jpeg "$work/cut.png" --out "$work/cut.jpg" >/dev/null 2>&1
 tag_jpeg "$work/cut.jpg" 6 "$work/cut6.jpg"
 sips -s format heic "$work/cut.png" --out "$work/cut.heic" >/dev/null 2>&1
-sips -s format avif "$work/cut.png" --out "$work/cut.avif" >/dev/null 2>&1
+# 書き出せない macOS では、切れた AVIF の素材を作れない
+cut_avif=""
+if [ -n "$avif_out" ]; then
+	cut_avif="cut.avif"
+	sips -s format avif "$work/cut.png" --out "$work/cut.avif" >/dev/null 2>&1
+fi
 check "20 20 240 160 280 200" "$("$res/Trim" "$work/cut.png")" "(前提) 余白のある素材"
 
 # 画素を持つ箱 (mdat) の直前の位置。箱の見出しは、長さ 4 バイトと種別 4 バイト。
@@ -145,14 +150,14 @@ check_cut() {
 	check "$3" "$(ls "$cutdir")" "$4 (元ファイルだけが残る)"
 	rm -f "${cutdir:?}"/*
 }
-for f in cut.jpg cut6.jpg cut.png cut.heic cut.avif; do
+for f in cut.jpg cut6.jpg cut.png cut.heic $cut_avif; do
 	check "OK" "$("$res/Trim" --inspect "$work/$f" | cut -d' ' -f2)" "切れていない $f"
 	size=$(stat -f %z "$work/$f")
 	check_cut "$f" $((size / 2)) "$f" "半分で切れた $f"
 	check_cut "$f" $((size * 99 / 100)) "$f" "99% で切れた $f"
 	check_cut "$f" $((size - 1)) "$f" "最後の 1 バイトが無い $f"
 done
-for f in cut.heic cut.avif; do
+for f in cut.heic $cut_avif; do
 	# 残った箱はどれもファイルに収まるので、長さだけを見ていると気づけない
 	check_cut "$f" "$(before_mdat "$work/$f")" "$f" "画素の直前で切れた $f"
 done
@@ -198,12 +203,15 @@ for f in anim.gif pages.tiff anim.png anim.webp anim.avif images.heic; do
 		jpeg:*) want="KEEP:$multi/${f%.*}.jpg" ;;
 		*) want="KEEP:$multi/${f%.*}.$fmt" ;;
 		esac
+		if [ "$fmt" = "avif" ] && [ -z "$avif_out" ] && [ "$want" != "SKIP" ]; then
+			want="FAIL:変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+		fi
 		mkdir -p "$multi/out"
 		# 出力名が他の素材とぶつからないよう、1 件ずつ別の場所で変換する
 		cp "$multi/$f" "$multi/out/$f"
 		got=$("$res/convert.sh" "$multi/out/$f" 85 "$fmt")
 		check "${want/"$multi"/$multi/out}" "$got" "$f を $fmt へ変換"
-		[ "$got" = "SKIP" ] || check "1" "$([ -s "${got#KEEP:}" ] && echo 1)" "$f から作った $fmt がある"
+		case "$got" in SKIP | FAIL:*) ;; *) check "1" "$([ -s "${got#KEEP:}" ] && echo 1)" "$f から作った $fmt がある" ;; esac
 		rm -rf "$multi/out"
 	done
 done
@@ -212,7 +220,7 @@ check "1 TRUNCATED" "$("$res/Trim" --inspect "$multi/cut.png")" "切れた動く
 
 # 1 枚だけの画像を複数と数えないこと (数えると、元ファイルが残り続ける)
 sips -s format gif "$work/a_png.png" --out "$multi/one.gif" >/dev/null 2>&1
-for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_png.webp cut.avif multi/one.gif; do
+for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_png.webp $cut_avif multi/one.gif; do
 	check "1 OK" "$("$res/Trim" --inspect "$work/$f")" "1 枚だけの $f"
 done
 # 2 枚目以降に確認用の画像を持つ JPEG (MPF)。カメラの写真に多い
