@@ -374,7 +374,13 @@ case_heic_to_webp() {
 
 case_output_avif() {
 	setup base.png
-	out=$("$conv" "$case_dir/base.png" 85 avif)
+	out=$("$conv" "$case_dir/base.png" 85 avif 2>/dev/null)
+	if [ -z "$avif_out" ]; then
+		# 書き出せない macOS では失敗にして、元ファイルだけを残すこと
+		assert_eq "$reason_other" "$out" "書き出せないときの理由"
+		assert_dir_exactly "$case_dir" base.png
+		return
+	fi
 	assert_eq "$case_dir/base.avif" "$out" "出力パス"
 	assert_image "$case_dir/base.avif" avif
 	assert_dir_exactly "$case_dir" base.png base.avif
@@ -420,7 +426,7 @@ case_quality_extremes() {
 	# 品質ごとにサブディレクトリを作って撒くので、case_dir 直下には何も置かない
 	local q fmt out
 	# webp と avif は拡張子が形式名と同じなので、そのまま使える。
-	for fmt in webp avif; do
+	for fmt in webp $avif_out; do
 		for q in lossless 100 0; do
 			mkdir -p "$case_dir/$fmt-$q"
 			cp "$assets/base.png" "$case_dir/$fmt-$q/base.png"
@@ -449,7 +455,8 @@ case_quality_invalid() {
 		rm -rf "$case_dir/q"
 	done
 	# AVIF は 100 を 99 に丸めている。先頭ゼロがその丸めをすり抜けないこと。
-	assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
+	[ -z "$avif_out" ] ||
+		assert_eq "$case_dir/base.avif" "$("$conv" "$case_dir/base.png" 0100 avif 2>/dev/null)" "avif の 0100"
 	# 正しい値まで 85 に落としていないこと
 	for q in 0 9 10 99 100 lossless; do
 		rm -f "$case_dir/base.webp"
@@ -525,6 +532,7 @@ case_orientation_is_applied() {
 		# shellcheck disable=SC2086
 		set -- $row
 		n=$1 f=$2 fmt=$3
+		[ "$fmt" = "avif" ] && [ -z "$avif_out" ] && continue
 		make_orientation_sandbox "$case_dir/bin" "$n"
 		# 5〜8 は縦横が入れ替わる
 		if [ "$n" -ge 5 ]; then size="160 240"; else size="240 160"; fi
@@ -551,7 +559,7 @@ case_orientation_with_trim() {
 	cwebp -quiet -lossless "$case_dir/in/a.png" -o "$case_dir/in/c.webp"
 	make_orientation_sandbox "$case_dir/bin" 6 "5 5 90 50 240 160"
 	for f in a.png b.tiff c.webp; do
-		for fmt in webp avif; do
+		for fmt in webp $avif_out; do
 			out=$("$case_dir/bin/convert.sh" "$case_dir/in/$f" 85 "$fmt" 1 2>/dev/null)
 			assert_eq "RRRR" "$(corners "$out")" "${f}→$fmt"
 			assert_eq "50 90" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
@@ -656,7 +664,7 @@ case_multiple_images_are_kept() {
 	mkdir -p "$in"
 	cp "$assets/base.tiff" "$assets/base.gif" "$assets/base.png" "$in/"
 	make_inspect_sandbox "$bin" "1 MULTIPLE"
-	for fmt in webp avif jpeg png; do
+	for fmt in webp $avif_out jpeg png; do
 		ext=$fmt
 		[ "$fmt" = "jpeg" ] && ext=jpg
 		out=$("$bin/convert.sh" "$in/base.tiff" 85 "$fmt")
