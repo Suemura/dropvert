@@ -1,5 +1,6 @@
 // 画像の周囲にある単色の余白を測り、切り出すべき矩形を返す。
-// --inspect を付けると、代わりに EXIF の向きと、途中で切れていないかを返す。
+// --inspect を付けると、代わりに EXIF の向き、途中で切れていないか、画像を複数
+// 含んでいないかを返す。--transparent を付けると、透けている画素があるかを返す。
 //
 // 切り出しもエンコードも行わない。実際に切り出すのは convert.sh が呼ぶ
 // cwebp (-crop) と sips (-c/--cropOffset) で、このバイナリは矩形を返すだけ。
@@ -7,6 +8,7 @@
 //
 //   使い方: Trim <入力ファイル>
 //           Trim --inspect <入力ファイル>
+//           Trim --transparent <入力ファイル>
 //
 //   出力(stdout): 必ず 1 行。終了コードは常に 0。
 //     "<x> <y> <w> <h> <W> <H>"  切り出すべき矩形と、元画像のピクセル寸法
@@ -17,12 +19,18 @@
 //   sips は範囲外の --cropOffset をエラーにせず黙ってクランプするので、
 //   矩形が壊れていても「変換成功」になり、別の絵で元ファイルが削除されうる。
 //
-//   --inspect のとき: "<向き> OK" か "<向き> TRUNCATED"。
+//   --inspect のとき: "<向き> OK" / "<向き> TRUNCATED" / "<向き> MULTIPLE"。
 //   向きは 1〜8 のどれか 1 つで、情報が無い・読めないときは 1。
 //   矩形は向きを適用する前のピクセル座標なので、切り出してから回すこと。
 //   (sips -g orientation は常に <nil> を返すので使えない)
 //   TRUNCATED は JPEG / PNG / HEIC / AVIF が途中で切れているとき。OK は「切れて
 //   いるとは判定しなかった」の意味で、対象外の形式や読めないファイルも OK になる。
+//   MULTIPLE は切れておらず、画像を 2 枚以上含むとき (動く GIF / WebP / PNG、
+//   複数ページの TIFF など)。1 枚しか残らない変換で元ファイルを残すために使う。
+//
+//   --transparent のとき: "OPAQUE" / "TRANSPARENT"。
+//   OPAQUE は、透けている画素が無いと確かめられたときだけ。読めないファイルも
+//   TRANSPARENT になる。JPEG への変換で元ファイルを残すかどうかに使う。
 //
 // 余白の判定は完全一致のみ。1 ピクセルでも色が違えばそこで止める。
 // JPEG のノイズが乗った余白は削り残るが、削りすぎるより削り足りない方に倒す。
@@ -154,12 +162,13 @@ func heifIsTruncated(_ bytes: Bytes) -> Bool {
 	return !(hasIndex && hasPixels)
 }
 
-func isTruncated(_ url: URL) -> Bool {
-	guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-	return data.withUnsafeBytes { buffer -> Bool in
+let jpegMagic: [UInt8] = [0xFF, 0xD8, 0xFF]
+
+func isTruncated(_ data: Data) -> Bool {
+	data.withUnsafeBytes { buffer -> Bool in
 		guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
 		let bytes = Bytes(base: base, count: buffer.count)
-		if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return jpegIsTruncated(bytes) }
+		if bytes.starts(with: jpegMagic) { return jpegIsTruncated(bytes) }
 		if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
 			return pngIsTruncated(bytes)
 		}
@@ -180,7 +189,53 @@ if args.count >= 3, args[1] == "--inspect" {
 		CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
 	}
 	let value = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-	print((1 ... 8).contains(value) ? value : 1, isTruncated(url) ? "TRUNCATED" : "OK")
+	let data = (try? Data(contentsOf: url, options: .mappedIfSafe)) ?? Data()
+	// JPEG は 1 枚とみなす。カメラの写真には、確認用の縮小画像などを 2 枚目以降に
+	// 持つもの (MPF) がある。数えると、ふつうの写真の元ファイルが残り続ける。
+	let hasMultiple = !data.starts(with: jpegMagic) && source.map(CGImageSourceGetCount) ?? 0 > 1
+	let state = isTruncated(data) ? "TRUNCATED" : hasMultiple ? "MULTIPLE" : "OK"
+	print((1 ... 8).contains(value) ? value : 1, state)
+	exit(0)
+}
+
+// 既知のフォーマット (sRGB / RGBA8) に正規化して展開する。
+//
+// CGImageAlphaInfo.last (non-premultiplied) は CGContext が受け付けず、
+// エラーを出さずに nil を返すだけなので premultipliedLast を使う。
+func rgbaPixels(of image: CGImage) -> [UInt8]? {
+	let bytesPerRow = image.width * 4
+	var pixels = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+	let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+		guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+		      let context = CGContext(data: buffer.baseAddress,
+		                              width: image.width, height: image.height,
+		                              bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+		                              space: space,
+		                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+		else { return false }
+		context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+		return true
+	}
+	return drawn ? pixels : nil
+}
+
+/// アルファを持つだけなら透過とはみなさない。全面が不透明なのにアルファ付きで
+/// 書き出された PNG は多く、それを数えると元ファイルが残り続ける。
+func isOpaque(_ url: URL) -> Bool {
+	guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+	      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+	else { return false }
+	switch image.alphaInfo {
+	case .none, .noneSkipFirst, .noneSkipLast:
+		return true
+	default:
+		guard let pixels = rgbaPixels(of: image) else { return false }
+		return stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 255 }
+	}
+}
+
+if args.count >= 3, args[1] == "--transparent" {
+	print(isOpaque(URL(fileURLWithPath: args[2])) ? "OPAQUE" : "TRANSPARENT")
 	exit(0)
 }
 
@@ -193,26 +248,10 @@ let width = image.width
 let height = image.height
 guard width > 0, height > 0 else { fail("サイズが不正") }
 
-// 既知のフォーマット (sRGB / RGBA8) に正規化してから走査する。16bit や P3 の
-// 画像でも、単色の余白は変換後も単色のままなので判定には影響しない。
-//
-// CGImageAlphaInfo.last (non-premultiplied) は CGContext が受け付けず、
-// エラーを出さずに nil を返すだけなので premultipliedLast を使う。透明な
-// 余白は RGB が 0 に潰れるが、余白どうしの比較なので判定は変わらない。
+// 16bit や P3 の画像でも、単色の余白は変換後も単色のままなので判定には影響しない。
+// 透明な余白は RGB が 0 に潰れるが、余白どうしの比較なので判定は変わらない。
 let bytesPerRow = width * 4
-var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
-let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-	guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-	      let context = CGContext(data: buffer.baseAddress,
-	                              width: width, height: height,
-	                              bitsPerComponent: 8, bytesPerRow: bytesPerRow,
-	                              space: space,
-	                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-	else { return false }
-	context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-	return true
-}
-guard drawn else { fail("画像を展開できない") }
+guard let pixels = rgbaPixels(of: image) else { fail("画像を展開できない") }
 
 @inline(__always) func pixel(_ x: Int, _ y: Int) -> UInt32 {
 	let i = y * bytesPerRow + x * 4

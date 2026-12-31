@@ -4,6 +4,10 @@
 #   出力形式: webp (既定) / avif / jpeg / png
 #   余白トリム: 1 で単色余白を切り落とす / 0 (既定) でそのまま
 #   出力(stdout): 成功=生成したファイルのパス / 対象外=SKIP / 失敗=FAIL:理由
+#                 成功したが元ファイルを残すべきとき=KEEP:生成したファイルのパス
+#                 (動く画像や複数ページの画像が 1 枚だけの画像になったとき、
+#                  透過のある画像を JPEG にしたとき)
+#                 元より大きくなるので出力を捨てた=LARGER (WebP / AVIF のみ)
 #   理由は決まった日本語だけで、パスやツールの出力は含めない (ツールの出力は stderr へ)
 # 元ファイルの削除は呼び出し側(droplet)が担当する。
 set -u
@@ -110,7 +114,7 @@ esac
 
 # アニメーション WebP を同じ形式へ書き戻さない。sips が 1 フレームに潰すため、
 # アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう。
-# (別の形式への変換は従来どおり。1 フレームになるのは元からの挙動)
+# (別の形式への変換では 1 フレームになるが、下の検査で気づいて元ファイルを残す)
 #
 # 判定はヘッダの決まった位置だけを見る。ANIM チャンクを探す形にすると、
 # 手前に ICC プロファイル (ICCP) が入っているファイルで位置が後ろへずれ、
@@ -146,6 +150,7 @@ fi
 # 異なりうるため、静止画に限る。
 cropwebp=()
 cropsips=()
+cropped=0 # 上の 2 つは向きを補正すると空に戻るので、切り出したかどうかは別に持つ
 if [ "$trim" = "1" ] && [ "$ext" != "gif" ] && [ -x "$trimbin" ]; then
 	rect=$("$trimbin" "$src" 2>/dev/null) || rect=""
 	# "x y w h 元の幅 元の高さ" 以外 (NONE / FAIL: / 想定外) はトリムなし。
@@ -175,6 +180,7 @@ if [ "$trim" = "1" ] && [ "$ext" != "gif" ] && [ -x "$trimbin" ]; then
 			# sips の --cropOffset は「Y X」の順で、左上を原点として扱う
 			# (sips --help の "offsetY offsetH" という表記は当てにならない)。
 			cropsips=(-c "$rh" "$rw" --cropOffset "$ry" "$rx")
+			cropped=1
 		fi
 	fi
 fi
@@ -199,15 +205,44 @@ fi
 #
 # Trim が無ければ検査せずに変換する (スクリプトだけで使う場合)。あるのに想定外の
 # 答えなら変換しない。検査が効いていないことに気づけないまま進めないため。
+#
+# 画像を複数含むファイル (MULTIPLE) は、変換すると 1 枚しか残らない。出力は作るが、
+# 残りの画像を失わないよう、KEEP: を付けて元ファイルを残すよう呼び出し側に伝える。
+# 例外は、動きを保つ gif2webp が担当する GIF → WebP だけ。
 orientation=""
+keep=0
 if [ -x "$trimbin" ]; then
 	inspected=$("$trimbin" --inspect "$src" 2>/dev/null) || inspected=""
 	case "$inspected" in
 	[12345678]" OK") orientation="${inspected%% *}" ;;
+	[12345678]" MULTIPLE")
+		# 同じ形式で余白だけを削る変換は、1 枚に減らしてまで行わない
+		if [ "$sameformat" = "1" ]; then
+			echo "SKIP"
+			exit 0
+		fi
+		orientation="${inspected%% *}"
+		[ "$fmt:$ext" = "webp:gif" ] || keep=1
+		;;
 	[12345678]" TRUNCATED")
 		echo "FAIL:画像が途中で切れている"
 		exit 0
 		;;
+	*)
+		echo "FAIL:元の画像を確かめられない"
+		exit 0
+		;;
+	esac
+fi
+
+# JPEG は透過を持てず、透明な部分は塗りつぶされる。元の画像に戻せなくなるので、
+# KEEP: を付けて元ファイルを残す。不透明と確かめられなかったものも TRANSPARENT に
+# なる。透明な余白だけを切り落とす場合も区別せずに残す (安全な側に倒す)。
+if [ "$fmt" = "jpeg" ] && [ "$keep" = "0" ] && [ -x "$trimbin" ]; then
+	transparency=$("$trimbin" --transparent "$src" 2>/dev/null) || transparency=""
+	case "$transparency" in
+	OPAQUE) ;;
+	TRANSPARENT) keep=1 ;;
 	*)
 		echo "FAIL:元の画像を確かめられない"
 		exit 0
@@ -265,7 +300,7 @@ trap cleanup EXIT
 # パスの中身と取り違えないよう行頭から照合する。
 #
 # 途中で切れた WebP はこれで分かる。JPEG / PNG / AVIF は先頭さえ読めれば寸法が
-# 出てしまうが、そちらは sips の終了コードを見てから mv しているので二重になる。
+# 出てしまうが、そちらは sips と cp の終了コードを見ているので二重になる。
 is_readable_output() {
 	local info
 	info=$(sips -g format -g pixelWidth "$1" 2>/dev/null) || return 1
@@ -398,6 +433,10 @@ if [ "${#turn[@]}" -gt 0 ]; then
 	fi
 fi
 
+# 予約した $out に直接書かせない。途中で失敗したり強制終了されたりすると、壊れた
+# 非 0 バイトのファイルが残る。どの形式も一時ディレクトリに書いてから写す。
+make_tmpdir
+encoded="$tmpdir/out.$outext"
 case "$fmt" in
 webp)
 	# WebP だけは sips が書き出せない (読み込み専用)。cwebp / gif2webp が担当する。
@@ -408,11 +447,11 @@ webp)
 	fi
 	case "$inext" in
 	png | jpg | jpeg | jpe)
-		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$out" 2>&1) || rc=$?
+		err=$(cwebp -quiet "${qflag[@]}" ${cropwebp[@]+"${cropwebp[@]}"} -metadata icc "$in" -o "$encoded" 2>&1) || rc=$?
 		;;
 	gif)
 		if command -v gif2webp >/dev/null 2>&1; then
-			err=$(gif2webp -quiet "${qflag[@]}" "$in" -o "$out" 2>&1) || rc=$?
+			err=$(gif2webp -quiet "${qflag[@]}" "$in" -o "$encoded" 2>&1) || rc=$?
 		else
 			reason="gif2webp が無い (brew install webp)"
 		fi
@@ -426,13 +465,12 @@ webp)
 		#
 		# 切り出しは cwebp ではなく前段の sips に付ける。矩形は元ファイルを
 		# 測って得たものなので、それを読むツールに渡すのが確実。
-		make_tmpdir
 		err=$(sips -s format png ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$tmpdir/mid.png" 2>&1) || rc=$?
 		if [ "$rc" -eq 0 ] && [ -s "$tmpdir/mid.png" ]; then
 			# -metadata icc は中間変換でも要る。sips は ICC プロファイルを
 			# 中間 PNG に引き継ぐので、ここで渡せば出力にも乗る。付け忘れると
 			# Display P3 の HEIC (iPhone の写真) が sRGB 扱いの WebP になる。
-			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$out" 2>&1) || rc=$?
+			err=$(cwebp -quiet "${qflag[@]}" -metadata icc "$tmpdir/mid.png" -o "$encoded" 2>&1) || rc=$?
 		fi
 		;;
 	esac
@@ -462,30 +500,60 @@ avif | jpeg | png)
 		fi
 	fi
 	# PNG はもともと可逆なので品質を渡さない (sips も無視する)。
-	# 予約した $out に直接書かせない。sips が途中で失敗すると壊れた非 0 バイトの
-	# ファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除しうる。
-	make_tmpdir
-	mid="$tmpdir/out.$outext"
-	if ! err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$mid" 2>&1); then
-		rc=1
-	elif [ ! -s "$mid" ]; then
-		# sips は成功したことになっているが出力が無い
-		rc=1
-	# 一時ディレクトリは $TMPDIR にあり、出力先と別のファイルシステムのことがある
-	# (外付けディスクなど)。その場合 mv は copy + unlink になり、途中で失敗すると
-	# 中途半端な出力が残る。途中で切れた JPEG / PNG / AVIF は後段の
-	# is_readable_output を通ってしまうので、必ずここで失敗にする。
-	elif ! mv -f "$mid" "$out"; then
-		rc=1
-		reason="出力を書き込めない"
-	fi
+	err=$(sips "${sipsopts[@]}" ${cropsips[@]+"${cropsips[@]}"} "$in" --out "$encoded" 2>&1) || rc=1
 	;;
 esac
 
-if [ "$rc" -ne 0 ] || [ ! -s "$out" ] || ! is_readable_output "$out"; then
+# エンコーダが成功したことになっていても、出力が無ければ失敗にする
+if [ "$rc" -ne 0 ] || [ ! -s "$encoded" ]; then
+	fail_conversion
+fi
+# mv ではなく cp を使う。一時ディレクトリと出力先が別のボリューム (外付けディスク
+# など) だと、mv は宛先を消してから作り直す。その間は予約が外れるので、並列に走る
+# 別のプロセスが同じ名前を掴み、片方の出力が失われうる。cp は予約したファイルに
+# そのまま書き込む。途中で切れた JPEG / PNG / AVIF は下の is_readable_output を
+# 通ってしまうので、cp の失敗は必ずここで失敗にする。
+if ! cp "$encoded" "$out"; then
+	rc=1
+	reason="出力を書き込めない"
+	fail_conversion
+fi
+if ! is_readable_output "$out"; then
 	fail_conversion
 fi
 
+# WebP と AVIF は小さくするための変換なので、元より大きくなったら出力を捨てる
+# (予約した出力は cleanup が消す)。壊れた出力を「大きくなった」と報告しないよう、
+# 読めることを確かめたあとで比べる。
+#
+# 比べるのは、変換の目的が縮小だけと言える場合に限る。HEIC や TIFF などは Web で
+# 使える形にするために変換することが多く、余白の切り出しは絵そのものを変える。
+# 大きさを測れなければ、ふつうの成功として扱う。
+if [ "$cropped" = "0" ]; then
+	case "$fmt:$ext" in
+	webp:png | webp:jpg | webp:jpeg | webp:jpe | webp:gif | webp:avif | \
+		avif:png | avif:jpg | avif:jpeg | avif:jpe | avif:gif | avif:webp)
+		sizes=$(/usr/bin/stat -L -f %z -- "$src" "$out" 2>/dev/null) || sizes=""
+		case "$sizes" in
+		[0-9]*$'\n'[0-9]*)
+			if [ "${sizes#*$'\n'}" -gt "${sizes%%$'\n'*}" ]; then
+				echo "LARGER"
+				exit 0
+			fi
+			;;
+		esac
+		;;
+	esac
+fi
+
+# 日付順に並べたときの位置が変わらないよう、更新日時を引き継ぐ。
+# できなくても画像は無事なので、失敗にはしない。
+touch -r "$src" "$out" 2>/dev/null
+
 # ここから先は cleanup が出力を消さない
 verified=1
-echo "$out"
+if [ "$keep" = "1" ]; then
+	echo "KEEP:$out"
+else
+	echo "$out"
+fi

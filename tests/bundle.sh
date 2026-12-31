@@ -65,6 +65,9 @@ sips -s format heic -z 64 64 "$work/a_png.png" --out "$work/a_heic.heic" >/dev/n
 	printf '\73'
 } >"$work/a_gif.gif"
 
+# 元より大きくなって出力が捨てられないようにする
+for f in a_png.png a_jpeg.jpg a_gif.gif; do pad_file "$work/$f"; done
+
 for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_gif.gif; do
 	check "$work/${f%.*}.webp" "$("$res/convert.sh" "$work/$f" 85)" "$f を WebP へ変換"
 done
@@ -86,10 +89,11 @@ check "RGBY" "$(corners "$work/quad.jpg")" "(前提) 向きを調べる素材"
 for n in 1 2 3 4 5 6 7 8; do
 	tag_jpeg "$work/quad.jpg" "$n" "$work/o$n.jpg"
 	sips -s format heic "$work/o$n.jpg" --out "$work/h$n.heic" >/dev/null 2>&1
+	pad_file "$work/o$n.jpg"
 	check "$n $n" "$(orient "$work/o$n.jpg") $(orient "$work/h$n.heic")" \
 		"(前提) 向き $n の素材"
 	for f in "o$n.jpg" "h$n.heic"; do
-		for fmt in webp avif; do
+		for fmt in webp $avif_out; do
 			out=$("$res/convert.sh" "$work/$f" 85 "$fmt")
 			# 印が残っていると、表示のときにもう一度回ってしまう
 			check "$(expected_corners "$n") 1" "$(corners "$out") $(orient "$out")" \
@@ -110,7 +114,12 @@ sips -s format png -p 200 280 --padColor FFFFFF "$work/quad.png" --out "$work/cu
 sips -s format jpeg "$work/cut.png" --out "$work/cut.jpg" >/dev/null 2>&1
 tag_jpeg "$work/cut.jpg" 6 "$work/cut6.jpg"
 sips -s format heic "$work/cut.png" --out "$work/cut.heic" >/dev/null 2>&1
-sips -s format avif "$work/cut.png" --out "$work/cut.avif" >/dev/null 2>&1
+# 書き出せない macOS では、切れた AVIF の素材を作れない
+cut_avif=""
+if [ -n "$avif_out" ]; then
+	cut_avif="cut.avif"
+	sips -s format avif "$work/cut.png" --out "$work/cut.avif" >/dev/null 2>&1
+fi
 check "20 20 240 160 280 200" "$("$res/Trim" "$work/cut.png")" "(前提) 余白のある素材"
 
 # 画素を持つ箱 (mdat) の直前の位置。箱の見出しは、長さ 4 バイトと種別 4 バイト。
@@ -145,14 +154,14 @@ check_cut() {
 	check "$3" "$(ls "$cutdir")" "$4 (元ファイルだけが残る)"
 	rm -f "${cutdir:?}"/*
 }
-for f in cut.jpg cut6.jpg cut.png cut.heic cut.avif; do
+for f in cut.jpg cut6.jpg cut.png cut.heic $cut_avif; do
 	check "OK" "$("$res/Trim" --inspect "$work/$f" | cut -d' ' -f2)" "切れていない $f"
 	size=$(stat -f %z "$work/$f")
 	check_cut "$f" $((size / 2)) "$f" "半分で切れた $f"
 	check_cut "$f" $((size * 99 / 100)) "$f" "99% で切れた $f"
 	check_cut "$f" $((size - 1)) "$f" "最後の 1 バイトが無い $f"
 done
-for f in cut.heic cut.avif; do
+for f in cut.heic $cut_avif; do
 	# 残った箱はどれもファイルに収まるので、長さだけを見ていると気づけない
 	check_cut "$f" "$(before_mdat "$work/$f")" "$f" "画素の直前で切れた $f"
 done
@@ -171,6 +180,94 @@ for f in bad empty; do
 		"$("$res/convert.sh" "$cutdir/$f.png" 85 avif 2>/dev/null)" "$f.png の理由"
 done
 check "FAIL:読み取り権限なし" "$("$res/convert.sh" "$cutdir/locked.png" 85 avif 2>/dev/null)" "読み取れないファイルの理由"
+
+# 画像を複数含むファイル。1 枚しか残らない変換では、元ファイルを残すよう KEEP: を
+# 返すこと。どれも 64x64 の 2 枚入り。sips は 1 枚の画像しか作れないので、TIFF 以外は
+# 埋め込んである。
+multi="$work/multi"
+mkdir -p "$multi"
+sips -s format tiff -z 64 64 "$work/a_png.png" --out "$work/page.tiff" >/dev/null 2>&1
+tiffutil -cat "$work/page.tiff" "$work/page.tiff" -out "$multi/pages.tiff" >/dev/null 2>&1
+printf '%s' 'R0lGODlhQABAAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQABAAAAIaQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izagUQEAAh+QQBCgABACwAAAAAQABAAIEAAP8AAAAAAAAAAAAIaQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izagUQEAA7' |
+	base64 -D >"$multi/anim.gif"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAABAAAAAQAAAAAAAAAAAAAEACgAAs5X8NQAAAF9JREFUeJztz0ENACAQwDDAv+dDBI+GZFWw7Vl/OzrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBVKFAX916+wIAAAAGmZjVEwAAAABAAAAQAAAAEAAAAAAAAAAAAABAAoAACjmFuEAAABkZmRBVAAAAAJ4nO3PQQ0AIBDAsAP/nkEEj4ZkVbCtmTM/2zrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBVCHAX8eG+EpAAAAAElFTkSuQmCC' |
+	base64 -D >"$multi/anim.png"
+printf '%s' 'UklGRoQAAABXRUJQVlA4WAoAAAACAAAAPwAAPwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAD8AAD8AAGQAAAJWUDhMDwAAAC8/wA8ABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAD8AAD8AAGQAAABWUDhMDwAAAC8/wA8ABxDR//4HIqL/AQA=' |
+	base64 -D >"$multi/anim.webp"
+printf '%s' 'AAAALGZ0eXBhdmlzAAAAAGF2aWZhdmlzbXNmMWlzbzhtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAPlAAAAJgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAQAAAAEAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAACxm1vb3YAAAB4bXZoZAEAAAAAAAAA51uTNAAAAADnW5M0AAAD6P//////////AAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAJGdHJhawAAAGh0a2hkAQAAAQAAAADnW5M0AAAAAOdbkzQAAAABAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAABAAAAAQAAAAAAALGVkdHMAAAAkZWxzdAEAAAEAAAABAAAAAAAAAMgAAAAAAAAAAAABAAAAAAGqbWRpYQAAACxtZGhkAQAAAAAAAADnW5M0AAAAAOdbkzQAAAPoAAAAAAAAAMhVxAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAABVW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARVzdGJsAAAAlXN0c2QAAAAAAAAAAQAAAIVhdjAxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABCkFPTSBDb2RpbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABBjY3N0AAAAAHwAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAAGQAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAAAAAAAAIAAAAmAAAAHgAAABRzdGNvAAAAAAAAAAEAAAPlAAAAFHN0c3MAAAAAAAAAAQAAAAEAAABMbWRhdBIACg0AAAACr/+bXyICGg0IMhMQANgAAAKAAAAKBX5ylMkUUnECEgAyGjADwIAAAAbYAAACgAAgACAIzCSjSDLCg3dv' |
+	base64 -D >"$multi/anim.avif"
+printf '%s' 'AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAYRtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAADRpbG9jAAAAAERAAAIAAQAAAAABqAABAAAAAAAAABoAAgAAAAABwgABAAAAAAAAABoAAAA4aWluZgAAAAAAAgAAABVpbmZlAgAAAAABAABodmMxAAAAABVpbmZlAgAAAAACAABodmMxAAAAAA5waXRtAAAAAAABAAAA3WlwcnAAAAC3aXBjbwAAAHhodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQArQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqSSmubgIaDAgAAAMAyAAAAwAIQGIAAQAHRAHBcrAiQAAAABNjb2xybmNseAABAA0ABoAAAAAUaXNwZQAAAAAAAABAAAAAQAAAABBwaXhpAAAAAAMICAgAAAAeaXBtYQAAAAAAAAACAAEEgQIDBAACBIECAwQAAAA8bWRhdAAAABYoAa8ZgPd8hTf/+KGH/mta/6/BXi0cAAAAFigBrxmA93yFN//8K8hH3ZRv4YFeLRw=' |
+	base64 -D >"$multi/images.heic"
+for f in anim.gif pages.tiff anim.png anim.webp anim.avif images.heic; do
+	check "1 MULTIPLE" "$("$res/Trim" --inspect "$multi/$f")" "複数の画像を含む $f"
+	for fmt in webp avif jpeg png; do
+		case "$fmt:$f" in
+		webp:*.gif) want="$multi/${f%.*}.webp" ;; # 動きが保たれる
+		webp:*.webp | avif:*.avif | png:*.png) want="SKIP" ;;
+		jpeg:*) want="KEEP:$multi/${f%.*}.jpg" ;;
+		*) want="KEEP:$multi/${f%.*}.$fmt" ;;
+		esac
+		if [ "$fmt" = "avif" ] && [ -z "$avif_out" ] && [ "$want" != "SKIP" ]; then
+			want="FAIL:変換できない（画像の破損、拡張子と中身の不一致、空き容量の不足などが考えられる）"
+		fi
+		mkdir -p "$multi/out"
+		# 出力名が他の素材とぶつからないよう、1 件ずつ別の場所で変換する
+		cp "$multi/$f" "$multi/out/$f"
+		pad_file "$multi/out/$f"
+		got=$("$res/convert.sh" "$multi/out/$f" 85 "$fmt")
+		check "${want/"$multi"/$multi/out}" "$got" "$f を $fmt へ変換"
+		case "$got" in SKIP | FAIL:*) ;; *) check "1" "$([ -s "${got#KEEP:}" ] && echo 1)" "$f から作った $fmt がある" ;; esac
+		rm -rf "$multi/out"
+	done
+done
+head -c $(($(stat -f %z "$multi/anim.png") - 1)) "$multi/anim.png" >"$multi/cut.png"
+check "1 TRUNCATED" "$("$res/Trim" --inspect "$multi/cut.png")" "切れた動く PNG は TRUNCATED が優先"
+
+# 1 枚だけの画像を複数と数えないこと (数えると、元ファイルが残り続ける)
+sips -s format gif "$work/a_png.png" --out "$multi/one.gif" >/dev/null 2>&1
+for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_png.webp $cut_avif multi/one.gif; do
+	check "1 OK" "$("$res/Trim" --inspect "$work/$f")" "1 枚だけの $f"
+done
+# 2 枚目以降に確認用の画像を持つ JPEG (MPF)。カメラの写真に多い
+printf '%s' '/9j/4AAQSkZJRgABAQAAAQABAAD/4gBoTVBGAElJKgAIAAAAAwAAsAcABAAAADAxMDABsAQAAQAAAAIAAAACsAcAIAAAADIAAAAAAAAAAAADAOICAAAAAAAAAAAAAAAAAAB4AgAAxgIAAAAAAAAgICAgICAgICAgICAgICAg/9sAQwAbEhQXFBEbFxYXHhwbIChCKyglJShROj0wQmBVZWRfVV1baniZgWpxkHNbXYW1hpCeo6utq2eAvMm6pseZqKuk/9sAQwEcHh4oIyhOKytOpG5dbqSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk/8AAEQgACAAIAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AoUUUVxn0h//Z/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDCooor6QxP/9k=' |
+	base64 -D >"$multi/mpf.jpg"
+check "1 OK" "$("$res/Trim" --inspect "$multi/mpf.jpg")" "確認用の画像を持つ JPEG"
+
+# 透過の判定と、JPEG への変換。アルファを持っていても、全面が不透明なら透過とは
+# みなさない (数えると、元ファイルが残り続ける)。どれも 16x16。one.png は 1 画素だけ
+# アルファが 254、key.png は 1 色を透明に指定した PNG。
+alpha="$work/alpha"
+mkdir -p "$alpha"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIUlEQVR4nGNkIABOyMn9xyfPRMgAQmDUgFEDRg0YLAYAACv+AiP/6sePAAAAAElFTkSuQmCC' |
+	base64 -D >"$alpha/clear.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJ0lEQVR4nGM8ISf3n4ECwESJ5lEDRpwBOBMbsQYwUmoATjBqAAMDAAs7AyMmf7LaAAAAAElFTkSuQmCC' |
+	base64 -D >"$alpha/one.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQAQMAAAAlPW0iAAAABlBMVEXIHh4AAMiidWbbAAAAAnRSTlP/AOW3MEoAAAAPSURBVHicY/jPwMRAAgIAMdEBHrJwdScAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/palette.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAABnRSTlMAAAAAAMj7GU0TAAAAIElEQVR4nGNkYDjBgA2ckAvDKs6EVRQPGNUwqmHoaAAAPqwCJEzhWssAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/key.png"
+printf '%s' 'R0lGODlhEAAQAIEAAMgeHgAAyAAAAAAAACH5BAEAAAEALAAAAAAQABAAQAg2AAMIHCgQgMGDBgkSRIhQ4UCGBx0WhAhAYgCKFSVitLhRI0WOHz1CBDlSJEOSJ002VBmRpcGAADs=' |
+	base64 -D >"$alpha/clear.gif"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGM8ISf3n4ECwESJ5lEDRg0YNWAwGQAAbF4CI1E0XVMAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/opaque.png"
+echo bad >"$alpha/bad.png"
+for fmt in heic $avif_out tiff; do
+	sips -s format "$fmt" -z 64 64 "$alpha/clear.png" --out "$alpha/from_$fmt.$fmt" >/dev/null 2>&1
+done
+cwebp -quiet -lossless "$alpha/clear.png" -o "$alpha/from_webp.webp"
+for f in clear.png one.png palette.png key.png clear.gif \
+	from_heic.heic ${avif_out:+from_avif.avif} from_tiff.tiff from_webp.webp; do
+	check "TRANSPARENT" "$("$res/Trim" --transparent "$alpha/$f")" "透過のある $f"
+	check "KEEP:$alpha/${f%.*}.jpg" "$("$res/convert.sh" "$alpha/$f" 85 jpeg)" "$f を jpeg へ変換"
+	rm -f "$alpha/${f%.*}.jpg"
+done
+for f in alpha/opaque.png a_jpeg.jpg a_png.png a_tiff.tiff a_heic.heic multi/one.gif; do
+	check "OPAQUE" "$("$res/Trim" --transparent "$work/$f")" "透過のない $f"
+done
+check "$alpha/opaque.jpg" "$("$res/convert.sh" "$alpha/opaque.png" 85 jpeg)" "opaque.png を jpeg へ変換"
+check "TRANSPARENT" "$("$res/Trim" --transparent "$alpha/bad.png")" "読めないファイル"
+check "FAIL:画像として読み込めない（壊れているか、対応していない形式）" \
+	"$("$res/convert.sh" "$alpha/bad.png" 85 jpeg 2>/dev/null)" "読めないファイルの理由は変わらない"
 
 # 構造をたどる規則。画像として読める必要はないので、最小のバイト列を並べる。
 inspect_bytes() {

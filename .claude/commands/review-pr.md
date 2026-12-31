@@ -30,8 +30,8 @@ CLAUDE.md の「設計上の原則」「注意点」が最優先の判断基準�
 
 ### 責務分離と stdout 契約
 
-- `convert.sh` の 1 行契約（絶対パス / `SKIP` / `FAIL:理由`）を守っているか
-- `run.sh` のサマリ契約（`TMP` / `CONVERTED` / `SKIPPED` / `UNPROCESSED` / `LIST` / `FAIL`）と作業ディレクトリの契約（`results/` / `cancel` / `exit`）を守っているか
+- `convert.sh` の 1 行契約（内容は CLAUDE.md「ファイル構成と役割」が正。次の項目も同じ）を守っているか
+- `run.sh` のサマリ契約と作業ディレクトリの契約を守っているか
 - 契約を変更している場合、依存する側（`run.sh` と `Dropvert.applescript`）も同時に直っているか
 - `convert.sh` / `run.sh` に元ファイル削除が混入していないか。`Dropvert.applescript` に変換ロジックが混入していないか
 

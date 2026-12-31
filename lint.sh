@@ -63,6 +63,27 @@ else
 	skip "shfmt (brew install shellcheck shfmt)"
 fi
 
+# 設定の保存先の名前が 3 ファイルで一致しているか。ずれてもエラーは出ず、設定が
+# 黙って無視されるだけなので、ここで止める。書き方が変わって取り出せなく
+# なったときも NG にする (検査が黙って抜けるのを防ぐため)。
+check_prefs_domain() {
+	local script prefs build
+	script=$(sed -n 's/^property prefsDomain : "\(.*\)"$/\1/p' "$here/Dropvert.applescript")
+	prefs=$(sed -n 's/^[[:space:]]*static let domain = "\(.*\)"$/\1/p' "$here/Prefs.swift")
+	build=$(sed -n 's/^bundle_id="\(.*\)"$/\1/p' "$here/build.sh")
+	if [ -n "$script" ] && [ "$script" = "$prefs" ] && [ "$script" = "$build" ]; then
+		return 0
+	fi
+	{
+		echo "設定の保存先の名前が一致しないか、取り出せません:"
+		echo "  Dropvert.applescript の prefsDomain: ${script:-(なし)}"
+		echo "  Prefs.swift の Pref.domain: ${prefs:-(なし)}"
+		echo "  build.sh の bundle_id: ${build:-(なし)}"
+	} >&2
+	return 1
+}
+run_check "設定の保存先の名前" check_prefs_domain
+
 # 4. AppleScript の構文チェック
 run_check "osacompile Dropvert.applescript" \
 	osacompile -o /dev/null "$here/Dropvert.applescript"

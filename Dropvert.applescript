@@ -111,6 +111,8 @@ on open droppedItems
 	end repeat
 
 	set convertedCount to 0
+	set keptCount to 0
+	set largerCount to 0
 	set skippedCount to 0
 	set unprocessedCount to 0
 	set bytesBefore to ""
@@ -255,6 +257,10 @@ on open droppedItems
 					set tmpDir to item 2 of fields
 				else if tagName is "CONVERTED" and (count of fields) ≥ 2 then
 					set convertedCount to (item 2 of fields) as integer
+				else if tagName is "KEPT" and (count of fields) ≥ 2 then
+					set keptCount to (item 2 of fields) as integer
+				else if tagName is "LARGER" and (count of fields) ≥ 2 then
+					set largerCount to (item 2 of fields) as integer
 				else if tagName is "SKIPPED" and (count of fields) ≥ 2 then
 					set skippedCount to (item 2 of fields) as integer
 				else if tagName is "UNPROCESSED" and (count of fields) ≥ 2 then
@@ -317,7 +323,12 @@ on open droppedItems
 
 	-- 結果通知
 	set msg to (convertedCount as text) & " 件変換"
+	-- 動く画像や複数ページの画像 (1 枚になる) と、JPEG にした透過画像 (塗りつぶされる)。
+	-- 設定によらず元を残している
+	if keptCount > 0 then set msg to msg & "（" & (keptCount as text) & " 件は変換で失われる情報があるため、元を残しました）"
 	if cancelled then set msg to "中止 — " & msg
+	-- 出力を捨てて元だけを残したもの (WebP / AVIF のとき)
+	if largerCount > 0 then set msg to msg & " / " & (largerCount as text) & " 件は元より大きくなるため変換せず"
 	if skippedCount > 0 then set msg to msg & " / " & (skippedCount as text) & " 件スキップ"
 	if unprocessedCount > 0 then set msg to msg & " / " & (unprocessedCount as text) & " 件未処理"
 	if (count of failedList) > 0 then
@@ -332,10 +343,7 @@ on open droppedItems
 			display alert "ゴミ箱への移動に失敗" message trashFailed & return & return & "変換後のファイルは生成済みです。元ファイルは手動で削除してください。" as warning
 		end if
 		if (count of failedList) > 0 then
-			set AppleScript's text item delimiters to return
-			set detail to failedList as text
-			set AppleScript's text item delimiters to ""
-			display alert "Dropvert: 一部失敗" message msg & return & return & detail as warning
+			display alert "Dropvert: 一部失敗" message msg & return & return & my failureText(failedList) as warning
 		else
 			display notification msg with title "Dropvert" sound name "Glass"
 		end if
@@ -381,6 +389,21 @@ on isValidQuality(v)
 	if n < 0 or n > 100 then return false
 	return true
 end isValidQuality
+
+-- 失敗の一覧を 1 行 1 件で並べる。全件を出すとアラートが画面からはみ出して
+-- ボタンを押せなくなりうるため、先頭だけを出して残りは件数にまとめる。
+on failureText(failedList)
+	set maxShown to 10
+	set shownList to failedList
+	if (count of failedList) > maxShown then
+		set restCount to (count of failedList) - maxShown
+		set shownList to (items 1 thru maxShown of failedList) & {"他 " & (restCount as text) & " 件"}
+	end if
+	set AppleScript's text item delimiters to return
+	set detail to shownList as text
+	set AppleScript's text item delimiters to ""
+	return detail
+end failureText
 
 -- 進捗ウィンドウに出す「12 / 40 (30%)」の文字列。
 on progressText(doneCount, totalCount)

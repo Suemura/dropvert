@@ -1,8 +1,32 @@
 #!/bin/bash
-# 画像の向きを調べるテスト用の部品。tests/run.sh と tests/bundle.sh が読み込む。
+# 画像の向きと、AVIF を書き出せる環境かを調べるテスト用の部品。tests/run.sh と tests/bundle.sh が読み込む。
 #
 # 期待値を convert.sh と同じ sips の操作で作ると、操作の対応が間違っていても
 # 気づけない。四隅の色が違う画像を使い、色の並びそのものを比べる。
+
+# macOS 15 の sips は AVIF を読めるが書き出せない (sips --formats に Writable が
+# 付かない)。書き出せる環境では "avif"、書き出せない環境では空にして、出力形式を
+# 並べる所で使う。macOS 26 以降で書き出せなくなったら空にせず、テストを失敗させる。
+# shellcheck disable=SC2034
+avif_out="avif"
+os_major=$(sw_vers -productVersion)
+if [ "${os_major%%.*}" -lt 26 ] && ! grep -q '^public\.avif .*Writable' <<<"$(sips --formats 2>/dev/null)"; then
+	avif_out=""
+	echo "NOTE  この macOS は AVIF を書き出せないので、AVIF への変換は失敗として扱われることを確かめます"
+fi
+
+# 素材のファイルだけを大きくする (約 200 KB)。素材は小さいので、そのままだと変換後の
+# 方が大きくなり、出力が捨てられてしまう。画像の終わりより後ろに足すので絵は変わら
+# ない。HEIC / AVIF の構造も崩さないよう、読み飛ばされる箱 (free) の形にする。
+#
+# 画像の途中で切る素材には使わないこと。詰め物しか欠けなくなる。
+pad_file() {
+	# <画像>
+	{
+		printf '\0\3\15\100free'
+		head -c 199992 /dev/zero
+	} >>"$1"
+}
 
 # 左上から 赤・緑 / 青・黄 の 4 色に塗り分けた 240x160 の PNG を作る。
 make_quad() {

@@ -1,6 +1,6 @@
 name: CI
 
-# lint / test / build を自動実行する。ランナーが macos-latest なのは、sips /
+# lint / test / build を自動実行する。ランナーが macOS なのは、sips /
 # osacompile / codesign / PlistBuddy が macOS にしか無いため。
 #
 # tests/run.sh が見ているのは convert.sh 層 (1 ファイルの変換) と
@@ -26,10 +26,19 @@ concurrency:
 
 jobs:
   check:
-    runs-on: macos-latest
+    # 対応する最も古い macOS と最新版の両方で試す。sips の挙動は OS の版で変わる。
+    # 必要環境 (README) を変えるときは、ここも合わせること。
+    strategy:
+      # 片方が落ちても、もう片方の結果を見られるようにする
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      # タグは後から別のコミットへ付け替えられるので、SHA で固定する。
+      # 更新は Dependabot が PR を作る (.github/dependabot.yml)。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # webp formula は cwebp / gif2webp / webpmux を持ってくる。3 つとも
       # tests/run.sh が使う (webpmux はアニメーション WebP の素材作り)。
