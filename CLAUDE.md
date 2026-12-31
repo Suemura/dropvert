@@ -50,6 +50,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 - `VERSION` — バージョン番号（SemVer）。**バージョンの唯一の出どころ**。cask の雛形の `version` と一致させる（`lint.sh` が検査する）
 - `assets/` — アイコン。PNG（元画像と README 用）と ICNS（同梱用）の両方を更新する
 - `packaging/Casks/dropvert.rb` — Homebrew cask の雛形
+- `.github/workflows/release.yml` — `v<版>` のタグで動き、`ci.yml` と同じ検査を通してから GitHub リリースを公開する
 - `lint.sh` — 静的チェック。検査のみで、変換・削除・ビルドには関与しない
 - `tests/run.sh` — `convert.sh` 層と `run.sh` 層の自動テスト。一時ディレクトリの中だけで動き、**利用者の実ファイルには触れない**
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
