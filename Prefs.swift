@@ -295,6 +295,8 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 		qualityCaption = makeLabel(L.qualityLabel)
 		qualitySlider = NSSlider(value: 85, minValue: 0, maxValue: Pref.losslessTick,
 		                         target: nil, action: nil)
+		// 見出しは別の部品なので、付けないと VoiceOver が何のスライダーか読み上げない。
+		qualitySlider.setAccessibilityLabel(L.qualityLabel)
 		tickLabels = NSStackView(views: L.ticks.map {
 			makeLabel($0, small: true, secondary: true)
 		})
