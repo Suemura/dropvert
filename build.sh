@@ -113,6 +113,10 @@ plist="$app/Contents/Info.plist"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Dropvert.icns" "$plist" 2>/dev/null ||
 	/usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Dropvert.icns" "$plist"
+# macOS 26 の osacompile は既定のアイコンを Assets.car にも入れ、CFBundleIconName で
+# 指す。こちらが CFBundleIconFile より優先されるので、両方消す (古い macOS には無い)。
+rm -f "$app/Contents/Resources/Assets.car"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$plist" 2>/dev/null || true
 
 # 設定の保存先ドメインになる bundle identifier。osacompile の既定
 # (com.apple.ScriptEditor.id.Dropvert) は他の Script Editor 製アプリと衝突しうるため明示する。
