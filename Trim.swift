@@ -1,5 +1,6 @@
 // 画像の周囲にある単色の余白を測り、切り出すべき矩形を返す。
-// --inspect を付けると、代わりに EXIF の向きと、途中で切れていないかを返す。
+// --inspect を付けると、代わりに EXIF の向き、途中で切れていないか、画像を複数
+// 含んでいないかを返す。
 //
 // 切り出しもエンコードも行わない。実際に切り出すのは convert.sh が呼ぶ
 // cwebp (-crop) と sips (-c/--cropOffset) で、このバイナリは矩形を返すだけ。
@@ -17,12 +18,14 @@
 //   sips は範囲外の --cropOffset をエラーにせず黙ってクランプするので、
 //   矩形が壊れていても「変換成功」になり、別の絵で元ファイルが削除されうる。
 //
-//   --inspect のとき: "<向き> OK" か "<向き> TRUNCATED"。
+//   --inspect のとき: "<向き> OK" / "<向き> TRUNCATED" / "<向き> MULTIPLE"。
 //   向きは 1〜8 のどれか 1 つで、情報が無い・読めないときは 1。
 //   矩形は向きを適用する前のピクセル座標なので、切り出してから回すこと。
 //   (sips -g orientation は常に <nil> を返すので使えない)
 //   TRUNCATED は JPEG / PNG / HEIC / AVIF が途中で切れているとき。OK は「切れて
 //   いるとは判定しなかった」の意味で、対象外の形式や読めないファイルも OK になる。
+//   MULTIPLE は切れておらず、画像を 2 枚以上含むとき (動く GIF / WebP / PNG、
+//   複数ページの TIFF など)。1 枚しか残らない変換で元ファイルを残すために使う。
 //
 // 余白の判定は完全一致のみ。1 ピクセルでも色が違えばそこで止める。
 // JPEG のノイズが乗った余白は削り残るが、削りすぎるより削り足りない方に倒す。
@@ -154,12 +157,13 @@ func heifIsTruncated(_ bytes: Bytes) -> Bool {
 	return !(hasIndex && hasPixels)
 }
 
-func isTruncated(_ url: URL) -> Bool {
-	guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-	return data.withUnsafeBytes { buffer -> Bool in
+let jpegMagic: [UInt8] = [0xFF, 0xD8, 0xFF]
+
+func isTruncated(_ data: Data) -> Bool {
+	data.withUnsafeBytes { buffer -> Bool in
 		guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
 		let bytes = Bytes(base: base, count: buffer.count)
-		if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return jpegIsTruncated(bytes) }
+		if bytes.starts(with: jpegMagic) { return jpegIsTruncated(bytes) }
 		if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
 			return pngIsTruncated(bytes)
 		}
@@ -180,7 +184,12 @@ if args.count >= 3, args[1] == "--inspect" {
 		CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
 	}
 	let value = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-	print((1 ... 8).contains(value) ? value : 1, isTruncated(url) ? "TRUNCATED" : "OK")
+	let data = (try? Data(contentsOf: url, options: .mappedIfSafe)) ?? Data()
+	// JPEG は 1 枚とみなす。カメラの写真には、確認用の縮小画像などを 2 枚目以降に
+	// 持つもの (MPF) がある。数えると、ふつうの写真の元ファイルが残り続ける。
+	let hasMultiple = !data.starts(with: jpegMagic) && source.map(CGImageSourceGetCount) ?? 0 > 1
+	let state = isTruncated(data) ? "TRUNCATED" : hasMultiple ? "MULTIPLE" : "OK"
+	print((1 ... 8).contains(value) ? value : 1, state)
 	exit(0)
 }
 
