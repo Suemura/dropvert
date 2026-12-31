@@ -83,7 +83,7 @@ enum Pref {
 	static let qualityKey = "quality"
 	static let qualityFallback = "85"
 
-	/// 圧縮率の指定が意味を持たない出力形式。スライダーを無効化する。
+	/// 画質の指定が意味を持たない出力形式。スライダーを無効化する。
 	static let formatsIgnoringQuality: Set<String> = ["png"]
 
 	/// スライダー最右 (lossless) が本当に可逆圧縮になる出力形式。
@@ -105,14 +105,13 @@ enum Pref {
 
 enum L {
 	static let windowTitle = "Dropvert"
-	static let qualityLabel = "圧縮率"
+	static let qualityLabel = "画質"
 	static let qualityLossless = "可逆 (lossless)"
 	static let qualityBest = "最高品質（可逆圧縮はありません）"
 	static let qualityUnused = "この形式では使用しません"
-	static let tickMin = "最小"
-	static let tickNormal = "標準"
-	static let tickHigh = "最高"
-	static let tickLossless = "可逆"
+	/// スライダーの下に等間隔で並べる名前。間の 3 つは、その位置の値
+	/// (25 / 50 / 75 付近) に付く帯の名前をそのまま使い、キャプションと食い違わせない。
+	static let ticks = ["最小", band(25), band(50), band(75), "可逆"]
 	static let originalCheckbox = "変換に成功した元ファイルをゴミ箱に入れる"
 	static let originalNote = "変換に失敗したファイルは、どちらの設定でも削除されません。"
 	static let trimCheckbox = "単色で塗りつぶされた余白を自動で削除する"
@@ -120,7 +119,7 @@ enum L {
 	static let resetButton = "デフォルトに戻す"
 	static let dropHint = "画像ファイルをこのアプリのアイコンにドラッグ&ドロップすると変換します。"
 
-	/// 0〜100 の圧縮率に付ける帯の名前。
+	/// 0〜100 の画質に付ける帯の名前。
 	static func band(_ value: Int) -> String {
 		switch value {
 		case ..<41: return "低"
@@ -296,12 +295,9 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 		qualityCaption = makeLabel(L.qualityLabel)
 		qualitySlider = NSSlider(value: 85, minValue: 0, maxValue: Pref.losslessTick,
 		                         target: nil, action: nil)
-		tickLabels = NSStackView(views: [
-			makeLabel(L.tickMin, small: true, secondary: true),
-			makeLabel(L.tickNormal, small: true, secondary: true),
-			makeLabel(L.tickHigh, small: true, secondary: true),
-			makeLabel(L.tickLossless, small: true, secondary: true),
-		])
+		tickLabels = NSStackView(views: L.ticks.map {
+			makeLabel($0, small: true, secondary: true)
+		})
 
 		super.init()
 
@@ -332,7 +328,7 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 		window.addTitlebarAccessoryViewController(accessory)
 
 		qualitySlider.isContinuous = true
-		qualitySlider.numberOfTickMarks = 6
+		qualitySlider.numberOfTickMarks = L.ticks.count
 		qualitySlider.allowsTickMarkValuesOnly = false
 		onAction(qualitySlider) { [weak self] in
 			self?.qualityChanged()
