@@ -70,7 +70,7 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 - `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` / `VERSION` と cask の整合を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
 - `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールと、向き 1〜8 の画像の変換のテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数・画像の向き・途中で切れた画像・複数の画像を含むファイル・アプリのアイコンを見る。アプリは起動しない
-- `tests/icon.swift` — `NSWorkspace.shared.icon(forFile:)` が返すアイコンを 16〜256px に描画し、元 PNG と比較する（拡大縮小の補間差は許容）。CI で両 macOS 環境に対して実行する。アプリは起動しない
+- `tests/icon.swift` — `NSWorkspace.shared.icon(forFile:)` が返すアイコンを 16〜256px に描画し、元 PNG と比較する（16px に限り macOS 26 の外周差を最大1pxまで許容。同じ色差閾値で既定 droplet と砂嵐の対照画像を不合格にする）。CI で両 macOS 環境に対して実行する。アプリは起動しない
 - `tests/cask.sh` — cask の雛形を実際にインストールするテスト。コミット済みの内容から GitHub と同じ形の tarball を作り、一時的な tap と一時ディレクトリを使って、`brew style`・インストール・`tests/bundle.sh`・アンインストールを通す。アプリは起動せず、利用者のアプリと設定には触れない。すでに cask で入れている環境では何もせずに失敗する
 - `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールと、それに静的にリンクされたライブラリのライセンス。bundle にも入れる
 - `tests/run.sh` — `convert.sh` 層（1 ファイルの変換）と `run.sh` 層（stdout のサマリ契約・作業ディレクトリの契約・並列度）の自動テスト。素の bash で書き、テストフレームワークは使わない。素材も出力も `mktemp -d` した作業ディレクトリの中だけに作り、**利用者の実ファイルには触れない**。素材は 1 枚の PNG（標準の壁紙、無ければ埋め込みの 8x8 PNG）から `sips` で各形式へ派生させる（アニメーション WebP だけは `webpmux` で作る。`brew install webp` に含まれる）。1 件でも失敗すれば非 0 で終了する。`DROPVERT_TEST_KEEP=1` を付けると作業ディレクトリを残す。ケースは層ごとに 2 つの節に分かれている（`case_run_*` が `run.sh` 層）。余白トリムが要るケースは、矩形を返すだけの `Trim` スタブと `convert.sh` / `run.sh` のコピーを 1 つのディレクトリに揃えて呼ぶ（`make_trim_sandbox`）
