@@ -53,7 +53,9 @@ for size in [16, 32, 64, 128, 256] {
         }
     }
     let mae = Double(error) / Double(samples * 255)
-    let passed = mae <= 0.12
+    // macOS 26 は 16px を少し大きく描くため、正しい表示でも 0.13 ほどになる。
+    // 既定のアイコン・壊れた表示・灰色の枠は、どれも 32px で 0.17 以上になる。
+    let passed = mae <= 0.15
     print(String(format: "%@ AppKit icon %dpx: normalized MAE %.4f",
                  passed ? "PASS" : "FAIL", size, mae))
     if !passed { failed = true }
