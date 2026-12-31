@@ -30,7 +30,7 @@ on run
 	try
 		set prefsPath to POSIX path of (path to resource "Prefs")
 	on error
-		display alert "設定画面を開けません" message "アプリの内容が壊れています。build.sh で再ビルドしてください。" as critical
+		display alert "設定画面を開けません" message "アプリの内容が壊れています。Dropvert を入れ直してください。" as critical
 		return
 	end try
 	-- バックグラウンド起動そのものは失敗を返さない (シェルは即座に 0 を返す)。
@@ -63,7 +63,7 @@ on run
 	end try
 	my removeFile(statusPath)
 	if launchStatus is not "" then
-		display alert "設定画面を開けません" message "設定画面を起動できませんでした（終了コード " & launchStatus & "）。build.sh で再ビルドしてください。" as critical
+		display alert "設定画面を開けません" message "設定画面を起動できませんでした（終了コード " & launchStatus & "）。Dropvert を入れ直してください。" as critical
 	end if
 end run
 

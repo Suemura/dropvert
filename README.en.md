@@ -31,7 +31,28 @@ The WebP tools are bundled. If they do not run on your Mac, install them with `b
 
 ## Install
 
-There is no prebuilt download, so you build the app on your Mac. You need the Command Line Tools (or Xcode).
+Use one of the following. Then keep the app in the Dock or on the desktop so it is easy to drop files on.
+
+### Homebrew
+
+```sh
+brew install --cask suemura/tap/dropvert
+```
+
+This builds the app on your Mac, so you need the Command Line Tools (`xcode-select --install`), but macOS shows no warning on first launch.
+
+### Download the zip
+
+1. Download [Dropvert.zip](https://github.com/Suemura/dropvert/releases/latest/download/Dropvert.zip), unzip it, and move `Dropvert.app` to the Applications folder.
+2. Double-click it. macOS says "Dropvert" was not opened. Click **Done**, not **Move to Trash**.
+3. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to Dropvert.
+4. Click **Open Anyway** again and confirm with your password.
+
+The warning appears because the app is not notarized by Apple. You may need to repeat this after installing a new version. Instead of steps 2 to 4, you can also run `xattr -dr com.apple.quarantine /Applications/Dropvert.app`.
+
+### Build from source
+
+You need the Command Line Tools (or Xcode).
 
 ```sh
 xcode-select --install   # if not installed yet
@@ -41,8 +62,6 @@ cd dropvert
 ```
 
 This creates `~/Applications/Dropvert.app`. To put it somewhere else, pass a folder: `./build.sh /Applications`. The first build downloads the bundled WebP tools (about 5 MB) from Google.
-
-Keep the app in the Dock or on the desktop so it is easy to drop files on.
 
 ## Usage
 
@@ -57,7 +76,7 @@ Existing files are never overwritten. If `photo.webp` already exists, the new fi
 
 You can also select images in Finder, right-click, and choose **Open With > Dropvert**. As with dropping, conversion starts without asking and the originals move to the Trash.
 
-- If Dropvert is not listed, double-click the app once. macOS may not know about it right after the build.
+- If Dropvert is not listed, double-click the app once. macOS may not know about it right after you install it.
 - Do not turn on "Always Open With". Every image you double-click would then be converted and its original moved to the Trash.
 
 ### When the original stays

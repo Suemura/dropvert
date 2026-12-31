@@ -50,11 +50,11 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
 - `VERSION` — バージョン番号（SemVer）。**バージョンの唯一の出どころ**。cask の雛形の `version` と一致させる（`lint.sh` が検査する）
 - `assets/` — アイコン。PNG（元画像と README 用）と ICNS（同梱用）の両方を更新する
 - `packaging/Casks/dropvert.rb` — Homebrew cask の雛形
-- `.github/workflows/release.yml` — `v<版>` のタグで動き、`ci.yml` と同じ検査を通してから GitHub リリースを公開する
+- `.github/workflows/release.yml` — `v<版>` のタグで動き、`ci.yml` と同じ検査を通してから、ビルド済みの zip と cask を付けて GitHub リリースを公開する
 - `lint.sh` — 静的チェック。検査のみで、変換・削除・ビルドには関与しない
 - `tests/run.sh` — `convert.sh` 層と `run.sh` 層の自動テスト。一時ディレクトリの中だけで動き、**利用者の実ファイルには触れない**
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
-- `tests/bundle.sh` / `tests/icon.swift` / `tests/cask.sh` — ビルドしたアプリ、アイコンの表示、cask のインストールのテスト。どれもアプリは起動しない
+- `tests/bundle.sh` / `tests/icon.swift` / `tests/cask.sh` / `tests/zip.sh` — ビルドしたアプリ、アイコンの表示、cask のインストール、配布用の zip のテスト。どれもアプリは起動しない
 - `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールのライセンス。bundle にも入れる
 
 stdout の契約は 2 段になっています。`convert.sh` の 1 行契約は `run.sh` が、`run.sh` のサマリ契約は AppleScript 側の分岐が依存しています。変更する場合は依存する側も同時に直してください。
@@ -118,7 +118,7 @@ WebP ツールの版の更新とリリースの手順は [CONTRIBUTING.md](CONTR
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`・`./tests/cask.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`・`./tests/cask.sh`・`./tests/zip.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
