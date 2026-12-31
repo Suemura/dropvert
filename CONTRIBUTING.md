@@ -94,7 +94,7 @@ ls ~/Pictures/*.png > /tmp/list.txt
 
 | 入力 | 変換経路 |
 | --- | --- |
-| PNG / JPEG | `cwebp` で直接変換 |
+| PNG / JPEG | `cwebp` で直接変換。PNG は可逆でも試し、小さいほうを使う（十分に縮んだ画像では試さない） |
 | GIF | `gif2webp` で変換（アニメーションを保持） |
 | TIFF / HEIC / AVIF / BMP / PSD / JPEG XL など | `sips` で PNG に中間変換してから `cwebp` |
 | WebP | スキップ（余白を削るときだけ、`sips` で PNG に中間変換してから `cwebp`） |

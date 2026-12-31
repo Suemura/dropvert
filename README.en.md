@@ -93,7 +93,7 @@ AVIF, JPEG and PNG files keep the location, so take care before publishing photo
 | Label in the app | Meaning | Default |
 | --- | --- | --- |
 | Menu at the top right | Output format | WebP |
-| 画質 | Quality, `0` to `100`. The far right (可逆) is lossless for WebP, and the highest quality for JPEG and AVIF. Not used for PNG | `85` |
+| 画質 | Quality, `0` to `100`. The far right (可逆) is lossless for WebP, and the highest quality for JPEG and AVIF. Not used for PNG. When converting PNG files to WebP, lossless is used at any quality if it gives a smaller file | `85` |
 | 変換に成功した元ファイルをゴミ箱に入れる | Move originals to the Trash after a successful conversion | On |
 | 単色で塗りつぶされた余白を自動で削除する | Trim solid-color margins. Only pixels of exactly the same color are removed. Files already in the output format are then re-encoded too. Not applied to GIF | Off |
 | デフォルトに戻す | Restore the defaults | |
