@@ -1,7 +1,7 @@
 # Homebrew cask の雛形。
 #
 # これは「置いてあるだけ」のファイルで、まだどの tap にも公開されていない。
-# 公開するときは Suemura/homebrew-tap リポジトリの Casks/ へこの内容をコピーし、
+# 公開するときは Suemura/homebrew-tap リポジトリの Casks/ へ、値を埋めたものを置き、
 # `brew install --cask suemura/tap/dropvert` で入る形にする。
 #
 # 配布物ではなくソースから利用者の手元でビルドする形にしているのは、
@@ -12,9 +12,10 @@
 # version は VERSION ファイルと必ず一致させること。ズレていたら lint.sh が落ちる。
 # 書き換えたら tests/cask.sh で実際にインストールできることを確かめる。
 #
-# リリース時の手順は CONTRIBUTING.md の「リリース」節を参照。sha256 はタグの tarball から
-# 取得する:
-#   curl -sL https://github.com/Suemura/dropvert/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256
+# sha256 はここには書かない。このファイルも tarball に入るため、書いた時点で値が変わる。
+# タグを打つと .github/workflows/release.yml が値を埋め、この冒頭のコメントを除いた
+# dropvert.rb を GitHub リリースに添付するので、tap にはそれをコピーする。
+# 手順は CONTRIBUTING.md の「リリース」節を参照。
 
 cask "dropvert" do
   version "0.1.0"

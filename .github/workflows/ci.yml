@@ -14,6 +14,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # release.yml がタグの検査に使う
 
 permissions:
   contents: read
