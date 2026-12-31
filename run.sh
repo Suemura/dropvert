@@ -16,6 +16,8 @@
 #   KEPT<TAB><件数>                       1 件以上のときのみ。CONVERTED のうち、元ファイルを
 #                                         残すべきもの (convert.sh が KEEP: を返したもの)。
 #                                         LIST / BYTES / RENAME には含めない
+#   LARGER<TAB><件数>                     1 件以上のときのみ。元より大きくなるので出力を
+#                                         捨てたもの。CONVERTED にも FAIL にも数えない
 #   LIST<TAB><パス>                       KEPT 以外の成功が 1 件以上のときのみ。その「元ファイル」の
 #                                         パスを NUL 区切りで並べたファイル (ゴミ箱へ移してよいもの)
 #   BYTES<TAB><変換前><TAB><変換後>       LIST に載せたファイルの合計サイズ (バイト)。LIST があり、
@@ -127,6 +129,7 @@ seq 1 "$total" | xargs -P "$par" -I{} /bin/bash -c '
 converted=0
 kept=0
 skipped=0
+larger=0
 unprocessed=0
 renames=0
 succlist="$tmp/succeeded.list"
@@ -161,6 +164,8 @@ while [ "$i" -le "$total" ]; do
 		reason="変換プロセスが異常終了"
 	elif [ "$res" = "SKIP" ]; then
 		skipped=$((skipped + 1))
+	elif [ "$res" = "LARGER" ]; then
+		larger=$((larger + 1))
 	elif [ "$res" = "CANCELLED" ]; then
 		unprocessed=$((unprocessed + 1))
 	elif [ "${res#FAIL:}" != "$res" ]; then
@@ -224,6 +229,9 @@ printf 'SKIPPED\t%s\n' "$skipped"
 printf 'UNPROCESSED\t%s\n' "$unprocessed"
 if [ "$kept" -gt 0 ]; then
 	printf 'KEPT\t%s\n' "$kept"
+fi
+if [ "$larger" -gt 0 ]; then
+	printf 'LARGER\t%s\n' "$larger"
 fi
 if [ "$renames" -gt 0 ]; then
 	printf 'RENAME\t%s\n' "$renlist"

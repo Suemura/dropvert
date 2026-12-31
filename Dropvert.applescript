@@ -119,6 +119,7 @@ on open droppedItems
 
 	set convertedCount to 0
 	set keptCount to 0
+	set largerCount to 0
 	set skippedCount to 0
 	set unprocessedCount to 0
 	set bytesBefore to ""
@@ -265,6 +266,8 @@ on open droppedItems
 					set convertedCount to (item 2 of fields) as integer
 				else if tagName is "KEPT" and (count of fields) ≥ 2 then
 					set keptCount to (item 2 of fields) as integer
+				else if tagName is "LARGER" and (count of fields) ≥ 2 then
+					set largerCount to (item 2 of fields) as integer
 				else if tagName is "SKIPPED" and (count of fields) ≥ 2 then
 					set skippedCount to (item 2 of fields) as integer
 				else if tagName is "UNPROCESSED" and (count of fields) ≥ 2 then
@@ -327,9 +330,12 @@ on open droppedItems
 
 	-- 結果通知
 	set msg to (convertedCount as text) & " 件変換"
-	-- 動く画像や複数ページの画像。変換後は 1 枚になるので、設定によらず元を残している
-	if keptCount > 0 then set msg to msg & "（" & (keptCount as text) & " 件は 1 枚だけ変換し、元を残しました）"
+	-- 動く画像や複数ページの画像 (1 枚になる) と、JPEG にした透過画像 (塗りつぶされる)。
+	-- 設定によらず元を残している
+	if keptCount > 0 then set msg to msg & "（" & (keptCount as text) & " 件は変換で失われる情報があるため、元を残しました）"
 	if cancelled then set msg to "中止 — " & msg
+	-- 出力を捨てて元だけを残したもの (WebP / AVIF のとき)
+	if largerCount > 0 then set msg to msg & " / " & (largerCount as text) & " 件は元より大きくなるため変換せず"
 	if skippedCount > 0 then set msg to msg & " / " & (skippedCount as text) & " 件スキップ"
 	if unprocessedCount > 0 then set msg to msg & " / " & (unprocessedCount as text) & " 件未処理"
 	if (count of failedList) > 0 then
