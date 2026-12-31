@@ -55,7 +55,8 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   WebP と AVIF へ書き出すときは、EXIF の向き（Orientation）を同じ `Trim --inspect` の答えから取り、2〜8 なら `sips -r` / `-f` で画素を回してからエンコーダに渡す（印は書き出しで捨てられるため）。JPEG と PNG では `sips` が印を引き継ぐので回さない。`Trim` が無ければ向きは無視する。**回せなかったら `FAIL`** にする（倒れた画像で元ファイルをゴミ箱へ送らないため）。向きが付いていても、同じ形式の入力は余白を削るとき以外 `SKIP` のまま
 
   出力形式と同じ形式の入力は、削れる余白があるときだけ変換する（切り出しのための再エンコード）。この判定があるため、`Trim` の呼び出しは `SKIP` の判定より**前**に置いてある。**アニメーション WebP は同形式では常に `SKIP`** する（この経路は `sips` で PNG に中間変換するため 1 フレームに潰れ、アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう）
-- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
+- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、`assets/Dropvert.icns` を同梱して `CFBundleIconFile` に指定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
+- `assets/` — Dropvert のアイコン。透明背景付き 1024×1024 PNG が元画像兼 README 用で、ICNS はビルド時にそのまま同梱する（16〜1024px、Retina 対応）。アイコンを変更するときは両方を更新する。実行時・ビルド時の追加ツールは不要
 - `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
 - `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールと、向き 1〜8 の画像の変換のテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数・画像の向き・途中で切れた画像・複数の画像を含むファイルを見る。アプリは起動しない

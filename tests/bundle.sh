@@ -46,6 +46,13 @@ for t in cwebp gif2webp; do
 done
 codesign --verify --deep --strict "$app" 2>/dev/null
 check "0" "$?" "アプリ全体の署名"
+check "Dropvert.icns" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")" \
+	"アプリアイコンの指定"
+cmp -s "$res/Dropvert.icns" "$(dirname "$0")/../assets/Dropvert.icns"
+check "0" "$?" "アプリアイコンはリポジトリの ICNS と一致"
+sips -s format png "$res/Dropvert.icns" --out "$work/app-icon.png" >/dev/null 2>&1
+check "0" "$?" "アプリアイコンは macOS で読み込める"
+check "1" "$([ -s "$work/app-icon.png" ] && echo 1)" "アプリアイコンの画像が生成された"
 version=$("$tools/cwebp" -version | head -1)
 check "libwebp $version" "$(grep -x "libwebp $version" "$tools/THIRD_PARTY_LICENSES.txt")" \
 	"ライセンス表示が同梱版の版と一致"

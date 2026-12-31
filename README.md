@@ -1,5 +1,7 @@
 # Dropvert
 
+<img src="assets/Dropvert.png" alt="Dropvert のアイコン" width="96">
+
 macOS 用の、極めてシンプルな画像コンバータ。
 
 ファイルをアイコンにドラッグ&ドロップすると、**元と同じフォルダ**に変換後の画像を作成し、生成を確認できたものだけ元ファイルをゴミ箱へ移動します。ドロップ時の操作はありません。ドロップするだけです。
@@ -164,6 +166,7 @@ dropvert/
 ├── convert.sh            # 1 ファイルを変換するロジック
 ├── trash.js              # ゴミ箱へ移動する JXA スクリプト
 ├── build.sh              # アプリをビルドし、ad-hoc 署名を付け直す
+├── assets/               # アプリアイコン (ICNS) と README 用画像 (PNG)
 ├── lint.sh               # 静的チェック（開発用。アプリには同梱されない）
 ├── tests/                # 自動テスト（開発用。アプリには同梱されない）
 ├── THIRD_PARTY_LICENSES.txt  # 同梱する WebP ツールのライセンス

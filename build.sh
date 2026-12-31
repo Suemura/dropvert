@@ -28,6 +28,13 @@ fi
 build_tmp=$(mktemp -d -t dropvert-build)
 trap 'rm -rf "$build_tmp"' EXIT
 
+# アイコンも既存のアプリを消す前に用意する。
+if [ ! -s "$src_dir/assets/Dropvert.icns" ]; then
+	echo "アプリアイコンが見つかりません: $src_dir/assets/Dropvert.icns" >&2
+	exit 1
+fi
+cp "$src_dir/assets/Dropvert.icns" "$build_tmp/Dropvert.icns"
+
 # 配布用ではなくローカルビルドなので、universal 化はせずネイティブのみ。
 # 配列の展開が ${arr[@]+"${arr[@]}"} なのは、bash 3.2 の set -u では
 # 空配列の "${arr[@]}" が unbound variable になるため (swiftc がそのまま
@@ -83,6 +90,9 @@ rm -rf "$app"
 
 osacompile -o "$app" "$src_dir/Dropvert.applescript"
 
+# macOS の Dock / Finder に表示する専用アイコン。
+cp "$build_tmp/Dropvert.icns" "$app/Contents/Resources/Dropvert.icns"
+
 # スクリプトを bundle 内 Resources に同梱 (path to resource で参照される)
 cp "$src_dir/convert.sh" "$app/Contents/Resources/convert.sh"
 chmod +x "$app/Contents/Resources/convert.sh"
@@ -100,6 +110,9 @@ chmod +x "$app/Contents/Resources/Trim"
 cp -R "$webp_tools" "$app/Contents/Resources/webp"
 
 plist="$app/Contents/Info.plist"
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Dropvert.icns" "$plist" 2>/dev/null ||
+	/usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Dropvert.icns" "$plist"
 
 # 設定の保存先ドメインになる bundle identifier。osacompile の既定
 # (com.apple.ScriptEditor.id.Dropvert) は他の Script Editor 製アプリと衝突しうるため明示する。
