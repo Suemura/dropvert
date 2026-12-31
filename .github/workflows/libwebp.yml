@@ -1,0 +1,76 @@
+name: libwebp の新版を確認
+
+# build.sh に固定している libwebp より新しい正式版が出ていたら、Issue を 1 件作る。
+# 版の更新は自動では行わない (同梱してよいかをライセンスと依存先まで確かめる
+# 必要があるため。手順は CLAUDE.md「同梱している WebP ツール」)。
+#
+# 定期実行は、リポジトリに 60 日動きがないと GitHub が止める。止まったときは
+# Actions の画面から有効に戻せる。
+
+on:
+  schedule:
+    # 毎週月曜 9:17 (日本時間)。毎時 0 分は混み合って遅れやすいので外してある。
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+  # このファイルを変えた PR では、比較だけを試す (Issue は作らない)
+  pull_request:
+    paths: [.github/workflows/libwebp.yml]
+
+permissions:
+  contents: read
+
+# 明示すると pipefail が付き、パイプの途中の失敗も見逃さない
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # どちらかの版を読み取れなければ失敗させる。「読めないから新版なし」にすると、
+      # 確認が止まっていることに気づけない。
+      - name: 版を比べる
+        id: compare
+        run: |
+          current=$(sed -n 's/^webp_version="\([0-9.]*\)"$/\1/p' build.sh)
+          # 正式版のタグ (v1.6.0 など) だけを見る。候補版 (-rc1) は対象外。
+          latest=$(git ls-remote --tags --refs https://github.com/webmproject/libwebp |
+            sed -n 's|.*refs/tags/v\([0-9][0-9.]*\)$|\1|p' | sort -V | tail -n 1)
+          echo "固定している版: $current / 最新の正式版: $latest"
+          if [ -z "$current" ] || [ -z "$latest" ]; then
+            echo "::error::libwebp の版を読み取れませんでした"
+            exit 1
+          fi
+          newest=$(printf '%s\n' "$current" "$latest" | sort -V | tail -n 1)
+          if [ "$newest" != "$current" ]; then
+            echo "latest=$latest" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Issue を作る
+        if: steps.compare.outputs.latest != '' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.compare.outputs.latest }}
+        run: |
+          title="libwebp $LATEST が公開されています"
+          # 同じ版の Issue があれば作らない。閉じたもの (見送り) も含めて探す。
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 1000 \
+            --json title --jq '.[].title')
+          if grep -Fxq "$title" <<<"$existing"; then
+            echo "作成済み: $title"
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body \
+          "\`build.sh\` に固定している版より新しい libwebp が出ています。
+
+          - 変更点（脆弱性の修正が含まれるか）: https://github.com/webmproject/libwebp/blob/v$LATEST/NEWS
+          - 版を上げる手順: \`CLAUDE.md\`「同梱している WebP ツール」
+
+          macOS 用のバイナリは、タグより遅れて公開されることがあります。見送る場合は、この Issue を閉じれば同じ版では再び作られません。"
