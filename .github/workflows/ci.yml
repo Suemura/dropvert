@@ -27,7 +27,7 @@ concurrency:
 jobs:
   check:
     # 対応する最も古い macOS と最新版の両方で試す。sips の挙動は OS の版で変わる。
-    # 必要環境 (README) を変えるときは、ここも合わせること。
+    # 必要環境 (README.md と README.en.md) を変えるときは、ここも合わせること。
     strategy:
       # 片方が落ちても、もう片方の結果を見られるようにする
       fail-fast: false

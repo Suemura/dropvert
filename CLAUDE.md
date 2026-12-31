@@ -134,7 +134,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 版を上げる手順:
 
 1. [配布元](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/index.html)の `libwebp-<版>-mac-arm64.tar.gz` を取得し、`shasum -a 256` の値と版を `build.sh` に書く
-2. `otool -L`（`/usr/lib` 以外に依存していないか）と `otool -l` の `minos`（対応する macOS）を確認し、変わっていれば README の必要環境を直す
+2. `otool -L`（`/usr/lib` 以外に依存していないか）と `otool -l` の `minos`（対応する macOS）を確認し、変わっていれば README.md と README.en.md の必要環境を直す
 3. `strings -a cwebp` で静的にリンクされたライブラリと版を調べ、`THIRD_PARTY_LICENSES.txt` を更新する。**GPL の JBIG-KIT などが増えていたら同梱しない**
 4. `./build.sh` のあと `./tests/bundle.sh <Dropvert.app>` を実行する
 
@@ -345,6 +345,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **`Contents/Resources/` に置いた実行バイナリは通常のリソースとして封印されます**（`CodeResources` に `hash` / `hash2` だけが載り、`cdhash` を持つ nested code にはならない）。そのため `codesign --verify --deep --strict` は通ります。ただし bundle の署名より**前に**バイナリを個別に ad-hoc 署名してください。署名後に中身を差し替えると bundle の署名が壊れます（上の落とし穴と同じ）
 - **Xcode のライセンスに同意していない環境では `/usr/bin/swiftc` も `xcrun` も落ちます**（`You have not agreed to the Xcode license agreements`）。Command Line Tools の `swiftc` は使えますが、`xcrun` 経由で SDK を解決できないため `-sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` を明示する必要があります。`build.sh` はこの順で自動的にフォールバックします
 - **設定ウィンドウの `NSApplication.activationPolicy` は `.accessory` です**。`.regular` にすると Dock に Dropvert とは別のアイコンがもう 1 つ出ます。代わりにメニューバーを持たないため、⌘W / ⌘Q は `NSEvent.addLocalMonitorForEvents` で自前で拾っています
+- **macOS 26 では、ビルドしただけのアプリは「このアプリケーションで開く」に出ません**。アプリを一度開くと LaunchServices に登録されて出ます（GitHub Actions で実測。`/Applications` へコピーしただけでも出ず、macOS 15 ではビルド直後から出ました）
 - **`CFBundleIdentifier` を変えると通知の許可や LaunchServices の登録がリセットされます**。設定の保存先ドメインでもあるため、変更すると保存済みの設定も読めなくなります（`build.sh` の `bundle_id` と `Dropvert.applescript` の `prefsDomain` は必ず一致させること）
 - **AppleScript の文字列比較は大文字小文字を区別しません**。`"LOSSLESS" is "lossless"` は true になります。`defaults` に保存する値は、比較で一致した側の定数を代入して正規化しています（シェル側は大文字小文字を区別するため）
 - **出力を元の名前へ戻すリネームは、必ずゴミ箱への移動の後に置いてください**。宛先（＝元ファイルのパス）が空くのは移動が成功したあとだけです。移動に失敗していれば元ファイルがそこに残っているため、宛先の存在確認（と `mv -n`）がそのまま踏み潰しの歯止めになります。順序を入れ替えると**元ファイルを上書きして失う**経路になります
@@ -372,5 +373,6 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 ## コミット・公開について
 
 - コミットメッセージは通常の記述で構いません（Conventional Commits 推奨）
-- README.md / CLAUDE.md などのドキュメントは通常の日本語で記述します
+- README.md / CONTRIBUTING.md / CLAUDE.md などのドキュメントは通常の日本語で記述します（README.en.md だけは英語）
+- README.md は利用者向けに保ち、スクリプトの引数・出力の仕様・テスト・リリースの手順は CONTRIBUTING.md に書きます。README.en.md は README.md の要点だけの英語版で、細かい仕様は増やしません
 - 公開リポジトリのため、絶対パス（`/Users/...`）や個人情報をコミットしないでください

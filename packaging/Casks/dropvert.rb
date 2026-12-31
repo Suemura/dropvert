@@ -12,7 +12,7 @@
 # version は VERSION ファイルと必ず一致させること。ズレていたら lint.sh が落ちる。
 # 書き換えたら tests/cask.sh で実際にインストールできることを確かめる。
 #
-# リリース時の手順は README の「リリース」節を参照。sha256 はタグの tarball から
+# リリース時の手順は CONTRIBUTING.md の「リリース」節を参照。sha256 はタグの tarball から
 # 取得する:
 #   curl -sL https://github.com/Suemura/dropvert/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256
 

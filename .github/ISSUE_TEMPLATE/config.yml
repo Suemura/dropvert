@@ -1,0 +1,6 @@
+# 要望や質問は、テンプレートを使わない Issue で受ける
+blank_issues_enabled: true
+contact_links:
+  - name: セキュリティの問題 / Security
+    url: https://github.com/Suemura/dropvert/blob/main/SECURITY.md
+    about: 公開の Issue に詳細を書かず、こちらの手順で連絡してください
