@@ -337,10 +337,7 @@ on open droppedItems
 			display alert "ゴミ箱への移動に失敗" message trashFailed & return & return & "変換後のファイルは生成済みです。元ファイルは手動で削除してください。" as warning
 		end if
 		if (count of failedList) > 0 then
-			set AppleScript's text item delimiters to return
-			set detail to failedList as text
-			set AppleScript's text item delimiters to ""
-			display alert "Dropvert: 一部失敗" message msg & return & return & detail as warning
+			display alert "Dropvert: 一部失敗" message msg & return & return & my failureText(failedList) as warning
 		else
 			display notification msg with title "Dropvert" sound name "Glass"
 		end if
@@ -386,6 +383,21 @@ on isValidQuality(v)
 	if n < 0 or n > 100 then return false
 	return true
 end isValidQuality
+
+-- 失敗の一覧を 1 行 1 件で並べる。全件を出すとアラートが画面からはみ出して
+-- ボタンを押せなくなりうるため、先頭だけを出して残りは件数にまとめる。
+on failureText(failedList)
+	set maxShown to 10
+	set shownList to failedList
+	if (count of failedList) > maxShown then
+		set restCount to (count of failedList) - maxShown
+		set shownList to (items 1 thru maxShown of failedList) & {"他 " & (restCount as text) & " 件"}
+	end if
+	set AppleScript's text item delimiters to return
+	set detail to shownList as text
+	set AppleScript's text item delimiters to ""
+	return detail
+end failureText
 
 -- 進捗ウィンドウに出す「12 / 40 (30%)」の文字列。
 on progressText(doneCount, totalCount)
