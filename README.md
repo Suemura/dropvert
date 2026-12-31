@@ -226,7 +226,7 @@ brew install shellcheck shfmt
 ./tests/bundle.sh ~/Applications/Dropvert.app
 ```
 
-push と Pull Request では GitHub Actions（`macos-latest`）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
+push と Pull Request では GitHub Actions（macOS 15 と最新版）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
 
 ## 名前について
 
