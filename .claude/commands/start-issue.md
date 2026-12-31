@@ -104,7 +104,7 @@ gh issue edit {Issue番号} --add-assignee @me
 ### 7. 実装
 
 - 計画に従って実装する。意味のある単位でコミットする（コミットメッセージは既存履歴に合わせて日本語 / Conventional Commits）
-- CLAUDE.md の「設計上の原則」3 点（シンプルさ / 削除は検証の後 / 上書きしない）と「注意点」を必ず守る
+- CLAUDE.md の「設計上の原則」3 点（シンプルさ / 削除は検証の後 / 上書きしない）と「注意点」を必ず守る。変更する層に対応する `.claude/rules/` の文書を、書き始める前に読む（「注意点」の表を参照）
 - 変換ロジックは `convert.sh` に、並列制御と集約は `run.sh` に、UI と通知は `Dropvert.applescript` に置く。責務を跨がせない
 - WebP 固有の記述は品質設定と `case` 文の分岐に閉じ込める（将来の他形式対応のため）
 - 絶対パス（`/Users/...`）や個人情報をコミットしない
@@ -121,7 +121,7 @@ codesign --verify --deep --strict ~/Applications/Dropvert.app
 ./tests/bundle.sh ~/Applications/Dropvert.app   # 同梱物を含む変換
 ```
 
-続いて、変更した層に応じて CLAUDE.md「テスト方法」のケースを実行する（テスト素材は `/tmp` 配下に作る。リポジトリ内に置かない）:
+続いて、変更した層に応じて docs/manual-testing.md のケースを実行する（テスト素材は `/tmp` 配下に作る。リポジトリ内に置かない）:
 
 - `convert.sh` を変更 → PNG / JPEG / `.JPG` / HEIC / `.webp`（`SKIP`）/ 壊れたファイル（`FAIL:`、残骸なし）/ フォルダ / 出力名の衝突 / スペース・日本語・絵文字を含むファイル名
 - `run.sh` を変更 → 上記に加えて、並列度 1 と `hw.ncpu` で結果一致、同一出力名を狙う入力（`a.png` と `a.tiff`）、同一入力の多重並列、正常と壊れたファイルの混在
@@ -146,7 +146,7 @@ codesign --verify --deep --strict ~/Applications/Dropvert.app
   - ビルド手順・引数・出力先の変更
   - stdout の契約・作業ディレクトリの契約の変更
   - ファイル構成・責務分担の変更、新しい外部コマンドへの依存
-  - 新たに踏んだ macOS 固有の落とし穴（CLAUDE.md「注意点」に追記する）
+  - 新たに踏んだ macOS 固有の落とし穴（CLAUDE.md「注意点」の表で対応する `.claude/rules/` の文書に追記する）
 - ドキュメントは通常の日本語で記述する
 
 ### 11. push と PR 作成
