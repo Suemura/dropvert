@@ -1,5 +1,7 @@
 # Dropvert
 
+<img src="assets/Dropvert.png" alt="Dropvert のアイコン" width="96">
+
 [English](README.en.md)
 
 macOS 用の、極めてシンプルな画像コンバータです。

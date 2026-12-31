@@ -33,6 +33,30 @@ check() {
 	fi
 }
 
+# ICNS に入っている画像の種類を、並び順に返す。圧縮された中身に同じ文字列が
+# 現れうるので、文字列では探さず、見出しの長さをたどる。
+icns_types() {
+	local at=8 end hex len types=""
+	end=$(($(wc -c <"$1")))
+	hex=$(od -An -tx1 -N 8 "$1" | tr -d ' \n')
+	if [ "$hex" != "69636e73$(printf '%08x' "$end")" ]; then
+		printf 'BAD_HEADER'
+		return
+	fi
+	while [ "$at" -lt "$end" ]; do
+		hex=$(od -An -tx1 -j "$at" -N 8 "$1" | tr -d ' \n')
+		len=$((16#0${hex:8:8}))
+		# 長さが 0 だと進まず、終わらなくなる
+		if [ "$len" -le 8 ] || [ $((at + len)) -gt "$end" ]; then
+			printf 'BAD_CHUNK'
+			return
+		fi
+		types="$types $(dd if="$1" bs=1 skip="$at" count=4 2>/dev/null)"
+		at=$((at + len))
+	done
+	printf '%s' "${types# }"
+}
+
 export PATH="$tools:/usr/bin:/bin:/usr/sbin:/sbin"
 check "$tools/cwebp" "$(command -v cwebp)" "cwebp は同梱版"
 check "$tools/gif2webp" "$(command -v gif2webp)" "gif2webp は同梱版"
@@ -46,6 +70,20 @@ for t in cwebp gif2webp; do
 done
 codesign --verify --deep --strict "$app" 2>/dev/null
 check "0" "$?" "アプリ全体の署名"
+check "Dropvert.icns" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")" \
+	"アプリアイコンの指定"
+cmp -s "$res/Dropvert.icns" "$(dirname "$0")/../assets/Dropvert.icns"
+check "0" "$?" "アプリアイコンはリポジトリの ICNS と一致"
+sips -s format png "$res/Dropvert.icns" --out "$work/app-icon.png" >/dev/null 2>&1
+check "0" "$?" "アプリアイコンは macOS で読み込める"
+check "1" "$([ -s "$work/app-icon.png" ] && echo 1)" "アプリアイコンの画像が生成された"
+# 128px 未満の PNG を入れると、小さい表示が壊れる (CLAUDE.md「注意点」参照)
+check "ic07 ic08 ic09 ic10 ic13 ic14" "$(icns_types "$res/Dropvert.icns")" \
+	"アプリアイコンは 128px 以上の画像だけ"
+# macOS 26 では、この 2 つが残っていると既定のアイコンが表示される
+check "" "$([ -e "$res/Assets.car" ] && echo 残っている)" "既定のアイコン (Assets.car) が無い"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist" >/dev/null 2>&1
+check "1" "$?" "既定のアイコンの指定 (CFBundleIconName) が無い"
 version=$("$tools/cwebp" -version | head -1)
 check "libwebp $version" "$(grep -x "libwebp $version" "$tools/THIRD_PARTY_LICENSES.txt")" \
 	"ライセンス表示が同梱版の版と一致"

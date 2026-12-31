@@ -102,6 +102,13 @@ jobs:
       - name: 同梱の WebP ツール
         run: ./tests/bundle.sh "$RUNNER_TEMP/out/Dropvert.app"
 
+      # ICNS が読めるだけでは不十分。Finder と同じ AppKit のアイコン取得で
+      # 16〜256px を元 PNG と比較し、既定アイコンと小サイズの破損を検出する。
+      - name: アプリアイコンの表示
+        run: |
+          osacompile -o "$RUNNER_TEMP/icon-control.app" Dropvert.applescript
+          swift tests/icon.swift "$RUNNER_TEMP/out/Dropvert.app" assets/Dropvert.png "$RUNNER_TEMP/icon-control.app"
+
       # cask は書き方が正しくても、Homebrew の sandbox の中でビルドできるとは
       # 限らない。実際に入れて確かめる。
       - name: Homebrew cask

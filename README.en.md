@@ -1,5 +1,7 @@
 # Dropvert
 
+<img src="assets/Dropvert.png" alt="Dropvert icon" width="96">
+
 [日本語](README.md)
 
 A dead simple drag & drop image converter for macOS.
