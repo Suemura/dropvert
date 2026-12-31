@@ -171,6 +171,10 @@ dropvert/
 ├── trash.js              # ゴミ箱へ移動する JXA スクリプト
 ├── build.sh              # アプリをビルドし、ad-hoc 署名を付け直す
 ├── lint.sh               # 静的チェック（開発用。アプリには同梱されない）
+├── VERSION               # バージョン番号（build.sh が Info.plist に書き込む）
+├── packaging/
+│   └── Casks/
+│       └── dropvert.rb   # Homebrew cask の雛形（未公開。リリース節を参照）
 ├── tests/                # 自動テスト（開発用。アプリには同梱されない）
 ├── THIRD_PARTY_LICENSES.txt  # 同梱する WebP ツールのライセンス
 ├── .editorconfig
@@ -234,6 +238,47 @@ brew install shellcheck shfmt
 ```
 
 push と Pull Request では GitHub Actions（macOS 15 と最新版）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
+
+### リリース
+
+バージョン番号はリポジトリ直下の `VERSION` に置いています。この 1 ファイルが唯一の出どころで、`build.sh` がビルド時に `Info.plist` の `CFBundleShortVersionString` と `CFBundleVersion` へ書き込みます。Homebrew cask の雛形（`packaging/Casks/dropvert.rb`）も同じ値を持つため、`./lint.sh` が両者の一致を検査します（ズレていれば CI が落ちます）。
+
+```sh
+# 1. バージョンを上げる（SemVer）ブランチを切る
+git switch -c chore/v0.2.0
+echo 0.2.0 > VERSION
+# 2. cask 雛形の version も同じ値にする
+# 3. 一致とビルドを確認する
+./lint.sh && ./tests/run.sh && ./build.sh
+# 4. コミットして、cask を最新の Homebrew で確認する（コミット済みの内容を使う）
+git commit -am "chore: v0.2.0"
+brew update && ./tests/cask.sh
+# 5. PR を作ってマージする
+git push -u origin chore/v0.2.0
+gh pr create --base main --title "chore: v0.2.0" --body "バージョンを 0.2.0 に上げる"
+
+# 6. マージ後、main でタグを打つ
+git switch main && git pull
+git tag v0.2.0 && git push origin v0.2.0
+# 7. GitHub Release を作る（tarball が自動で添付される）
+gh release create v0.2.0 --generate-notes
+```
+
+ビルド済みの `.app` は配布していません。Apple Developer Program の証明書による署名と公証（notarization）を持たないため、ダウンロードした `.app` は Gatekeeper に阻まれてしまいます（ad-hoc 署名は公証の代わりになりません）。代わりに、利用者の手元でソースからビルドする Homebrew cask を用意する方針です。
+
+`packaging/Casks/dropvert.rb` は**まだどの tap にも公開していない雛形**です。公開するときは別リポジトリ `Suemura/homebrew-tap` の `Casks/` へコピーし、タグの tarball の `sha256` を埋めてください。公開後は次のコマンドで入る想定です。
+
+```sh
+brew install --cask suemura/tap/dropvert
+```
+
+対象は Apple シリコンと macOS 15 以降です。WebP ツールはアプリに同梱されるため、`webp` formula には依存しません。`git clone` して `~/Applications` に入れたものがある場合は、アプリが 2 つ並ぶので古い方を削除してください。
+
+雛形を実際にインストールできるかは、次のコマンドで確認できます（コミット済みの内容を使い、一時ディレクトリへ入れてから消します。CI でも実行します）。
+
+```sh
+./tests/cask.sh
+```
 
 ## 名前について
 

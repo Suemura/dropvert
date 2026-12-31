@@ -63,10 +63,13 @@ Dropvert は macOS 用のドラッグ&ドロップ画像コンバータです。
   WebP と AVIF へ書き出すときは、EXIF の向き（Orientation）を同じ `Trim --inspect` の答えから取り、2〜8 なら `sips -r` / `-f` で画素を回してからエンコーダに渡す（印は書き出しで捨てられるため）。JPEG と PNG では `sips` が印を引き継ぐので回さない。`Trim` が無ければ向きは無視する。**回せなかったら `FAIL`** にする（倒れた画像で元ファイルをゴミ箱へ送らないため）。向きが付いていても、同じ形式の入力は余白を削るとき以外 `SKIP` のまま
 
   出力形式と同じ形式の入力は、削れる余白があるときだけ変換する（切り出しのための再エンコード）。この判定があるため、`Trim` の呼び出しは `SKIP` の判定より**前**に置いてある。**アニメーション WebP は同形式では常に `SKIP`** する（この経路は `sips` で PNG に中間変換するため 1 フレームに潰れ、アニメーションが失われた出力で元ファイルがゴミ箱へ行ってしまう）
-- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）と `CFBundleDocumentTypes`（`public.image`）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
-- `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
+- `build.sh` — `Prefs.swift` と `Trim.swift` を `swiftc` でコンパイルし、`osacompile` でアプリを生成し、`run.sh` / `convert.sh` / `trash.js` / `Prefs` / `Trim` と WebP ツール（下記「同梱している WebP ツール」）を `Contents/Resources/` にコピーし、`Info.plist` に `CFBundleIdentifier`（設定の保存先ドメイン）・`CFBundleDocumentTypes`（`public.image`）・バージョン（`CFBundleShortVersionString` と `CFBundleVersion`。値は `VERSION` から読む）を設定し、**最後に ad-hoc 署名を付け直す**。Swift のコンパイルと WebP ツールの取得は既存の `.app` を消す前に行う（失敗しても手元のアプリを壊さないため）
+- `VERSION` — バージョン番号（SemVer）を 1 行だけ書いたファイル。**バージョンの唯一の出どころ**で、読んで書き込むのは `build.sh` だけ（`Info.plist` の `CFBundleShortVersionString` と `CFBundleVersion` に同じ値を入れる）。SemVer かどうかは `build.sh` と `lint.sh` の両方が検査する（前者は plist に不正な値を書かないため、後者はビルドせずに気づけるようにするため）。`git describe` を使わないのは、cask がソースの tarball を展開してビルドする経路に `.git` が無いため。読み込みと検証は既存の `.app` を消す**前**に置く
+- `packaging/Casks/dropvert.rb` — Homebrew cask の雛形。**まだどの tap にも公開されていない**（公開時は別リポジトリ `Suemura/homebrew-tap` の `Casks/` へコピーする）。署名・公証を持たないためビルド済みの `.app` は配らず、`preflight_steps` で利用者の手元の `build.sh` を叩く形にしてある（Homebrew の sandbox の中で動くので、`build.sh` が書き込めるのは出力先と一時ディレクトリだけで、ホームは読めない）。ここに書いた `version` が `VERSION` とズレると黙って古いものが配られるため、`lint.sh` が一致を検査する（bundle identifier が 3 箇所に散った件と同じ罠を、注意書きではなく機械で止めている）
+- `lint.sh` — 静的チェックを 1 コマンドにまとめた開発用スクリプト。`bash -n` / shellcheck / shfmt / `osacompile`（AppleScript と JXA）/ `swiftc -typecheck` / `VERSION` と cask の整合を実行する。検査のみで、変換・削除・ビルドには関与せず、bundle にも同梱しない。shellcheck / shfmt が未インストールの環境では該当の層を `SKIP` して exit 0 を保つ（必須の開発依存を増やさないため）
 - `tests/quad.sh` — 四隅の色が違う画像を作り、向きを調べる部品。`tests/run.sh` と `tests/bundle.sh` が読み込む
 - `tests/bundle.sh` — ビルドしたアプリに同梱した WebP ツールと、向き 1〜8 の画像の変換のテスト。PATH を同梱先と macOS 標準だけに絞り、依存先・署名・各形式の変換・動く GIF のフレーム数・画像の向き・途中で切れた画像・複数の画像を含むファイルを見る。アプリは起動しない
+- `tests/cask.sh` — cask の雛形を実際にインストールするテスト。コミット済みの内容から GitHub と同じ形の tarball を作り、一時的な tap と一時ディレクトリを使って、`brew style`・インストール・`tests/bundle.sh`・アンインストールを通す。アプリは起動せず、利用者のアプリと設定には触れない。すでに cask で入れている環境では何もせずに失敗する
 - `THIRD_PARTY_LICENSES.txt` — 同梱する WebP ツールと、それに静的にリンクされたライブラリのライセンス。bundle にも入れる
 - `tests/run.sh` — `convert.sh` 層（1 ファイルの変換）と `run.sh` 層（stdout のサマリ契約・作業ディレクトリの契約・並列度）の自動テスト。素の bash で書き、テストフレームワークは使わない。素材も出力も `mktemp -d` した作業ディレクトリの中だけに作り、**利用者の実ファイルには触れない**。素材は 1 枚の PNG（標準の壁紙、無ければ埋め込みの 8x8 PNG）から `sips` で各形式へ派生させる（アニメーション WebP だけは `webpmux` で作る。`brew install webp` に含まれる）。1 件でも失敗すれば非 0 で終了する。`DROPVERT_TEST_KEEP=1` を付けると作業ディレクトリを残す。ケースは層ごとに 2 つの節に分かれている（`case_run_*` が `run.sh` 層）。余白トリムが要るケースは、矩形を返すだけの `Trim` スタブと `convert.sh` / `run.sh` のコピーを 1 つのディレクトリに揃えて呼ぶ（`make_trim_sandbox`）
 
@@ -135,7 +138,7 @@ droplet は、同梱の 2 つを起動できることを確かめてから、そ
 
 ## テスト方法
 
-CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
+CI（`.github/workflows/ci.yml`、`macos-15` と `macos-latest`）が push / PR ごとに自動で回すのは **`./lint.sh`・`./tests/run.sh`・ビルド + 署名検証・`./tests/bundle.sh`・`./tests/cask.sh`**です。`convert.sh` や `run.sh` を変更したら、手で試す前に `./tests/run.sh` を回してください（15 秒ほど）。
 
 ```sh
 ./tests/run.sh                      # convert.sh 層と run.sh 層の自動テスト
@@ -347,6 +350,9 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - `display notification` は失敗しても例外を投げないことがあります。処理の成否をこれで判断しないでください
 - **macOS のツールが書き出す TIFF はタイル形式で、`cwebp` が読めません**（`TIFF tile dimension (512 x 512) is too large.`）。`sips` や Preview で作った TIFF がこれに当たります。`convert.sh` は TIFF を `sips` で PNG に中間変換してから `cwebp` に渡す経路に回しています。`cwebp` へ直接渡す形に戻さないでください（タイルでもストリップでも読めるのは `sips` を通す経路だけです）
 - **`NSFileManager` の `trashItemAtURL` は GUI セッションがなくても動きます**。GitHub Actions の `macos-latest`（SSH セッションすら無い状態）で実測したところ、ファイルは `~/.Trash` へ移動し、`trash.js` は成功どおり 0 バイトを返しました。ゴミ箱への移動を CI のテストに含めても構いません（Finder への AppleEvent だったら権限が無くて動きません）
+- **GitHub の tarball は「`dropvert-<版>/`」のフォルダに包まれていて、Homebrew はそれを剥がしません**。cask から `build.sh` を直下のパスで呼ぶと見つからずに失敗します。タグ名の `v` はフォルダ名に付きません
+- **ダウンロードしたソースの検疫属性は、`cp` でアプリの中へ写ります**（`cp -X` を付けても残りました。macOS 26 で実測）。`build.sh` は署名の前に、作ったアプリに対してだけ `xattr -cr` を実行して外しています
+- **cask の書き方は Homebrew の版上げで変わります**。`preflight do` と `url` の `verified:` は非推奨になり、`--no-quarantine` は無くなりました。リリース前に最新の Homebrew で `./tests/cask.sh` を通してください
 - **`lint.sh` は shellcheck / shfmt が無いと `SKIP` して exit 0 を返します**。CI でそのまま使うと「入っていないから緑」になるため、ワークフロー側で `command -v` による存在確認と、ログに `SKIP` が出たら失敗させる歯止めを置いています。`lint.sh` 側に strict モードを足していないのは、ローカルでは brew を必須にしたくないためです
 - **シェルのコメントの最初の単語を `shellcheck` にしないでください**。shellcheck はコメント先頭の `shellcheck` を directive として解釈しようとし、続きが `key=value` の形でないと SC1073 / SC1072 のエラーになります（日本語の説明文でも同様）。また directive 行に `--` などで理由を続けて書くのも同じエラーになります。disable の理由は directive の**前の行**に、`shellcheck` という単語を行頭以外に置いて書いてください（`lint.sh` と `run.sh` で実際に 2 回踏んだ罠です）
 
