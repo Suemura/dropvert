@@ -72,6 +72,9 @@ sips -s format heic -z 64 64 "$work/a_png.png" --out "$work/a_heic.heic" >/dev/n
 	printf '\73'
 } >"$work/a_gif.gif"
 
+# 元より大きくなって出力が捨てられないようにする
+for f in a_png.png a_jpeg.jpg a_gif.gif; do pad_file "$work/$f"; done
+
 for f in a_png.png a_jpeg.jpg a_tiff.tiff a_heic.heic a_gif.gif; do
 	check "$work/${f%.*}.webp" "$("$res/convert.sh" "$work/$f" 85)" "$f を WebP へ変換"
 done
@@ -93,6 +96,7 @@ check "RGBY" "$(corners "$work/quad.jpg")" "(前提) 向きを調べる素材"
 for n in 1 2 3 4 5 6 7 8; do
 	tag_jpeg "$work/quad.jpg" "$n" "$work/o$n.jpg"
 	sips -s format heic "$work/o$n.jpg" --out "$work/h$n.heic" >/dev/null 2>&1
+	pad_file "$work/o$n.jpg"
 	check "$n $n" "$(orient "$work/o$n.jpg") $(orient "$work/h$n.heic")" \
 		"(前提) 向き $n の素材"
 	for f in "o$n.jpg" "h$n.heic"; do
@@ -216,6 +220,7 @@ for f in anim.gif pages.tiff anim.png anim.webp anim.avif images.heic; do
 		mkdir -p "$multi/out"
 		# 出力名が他の素材とぶつからないよう、1 件ずつ別の場所で変換する
 		cp "$multi/$f" "$multi/out/$f"
+		pad_file "$multi/out/$f"
 		got=$("$res/convert.sh" "$multi/out/$f" 85 "$fmt")
 		check "${want/"$multi"/$multi/out}" "$got" "$f を $fmt へ変換"
 		case "$got" in SKIP | FAIL:*) ;; *) check "1" "$([ -s "${got#KEEP:}" ] && echo 1)" "$f から作った $fmt がある" ;; esac
@@ -234,6 +239,42 @@ done
 printf '%s' '/9j/4AAQSkZJRgABAQAAAQABAAD/4gBoTVBGAElJKgAIAAAAAwAAsAcABAAAADAxMDABsAQAAQAAAAIAAAACsAcAIAAAADIAAAAAAAAAAAADAOICAAAAAAAAAAAAAAAAAAB4AgAAxgIAAAAAAAAgICAgICAgICAgICAgICAg/9sAQwAbEhQXFBEbFxYXHhwbIChCKyglJShROj0wQmBVZWRfVV1baniZgWpxkHNbXYW1hpCeo6utq2eAvMm6pseZqKuk/9sAQwEcHh4oIyhOKytOpG5dbqSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk/8AAEQgACAAIAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AoUUUVxn0h//Z/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDCooor6QxP/9k=' |
 	base64 -D >"$multi/mpf.jpg"
 check "1 OK" "$("$res/Trim" --inspect "$multi/mpf.jpg")" "確認用の画像を持つ JPEG"
+
+# 透過の判定と、JPEG への変換。アルファを持っていても、全面が不透明なら透過とは
+# みなさない (数えると、元ファイルが残り続ける)。どれも 16x16。one.png は 1 画素だけ
+# アルファが 254、key.png は 1 色を透明に指定した PNG。
+alpha="$work/alpha"
+mkdir -p "$alpha"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIUlEQVR4nGNkIABOyMn9xyfPRMgAQmDUgFEDRg0YLAYAACv+AiP/6sePAAAAAElFTkSuQmCC' |
+	base64 -D >"$alpha/clear.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJ0lEQVR4nGM8ISf3n4ECwESJ5lEDRpwBOBMbsQYwUmoATjBqAAMDAAs7AyMmf7LaAAAAAElFTkSuQmCC' |
+	base64 -D >"$alpha/one.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQAQMAAAAlPW0iAAAABlBMVEXIHh4AAMiidWbbAAAAAnRSTlP/AOW3MEoAAAAPSURBVHicY/jPwMRAAgIAMdEBHrJwdScAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/palette.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAABnRSTlMAAAAAAMj7GU0TAAAAIElEQVR4nGNkYDjBgA2ckAvDKs6EVRQPGNUwqmHoaAAAPqwCJEzhWssAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/key.png"
+printf '%s' 'R0lGODlhEAAQAIEAAMgeHgAAyAAAAAAAACH5BAEAAAEALAAAAAAQABAAQAg2AAMIHCgQgMGDBgkSRIhQ4UCGBx0WhAhAYgCKFSVitLhRI0WOHz1CBDlSJEOSJ002VBmRpcGAADs=' |
+	base64 -D >"$alpha/clear.gif"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGM8ISf3n4ECwESJ5lEDRg0YNWAwGQAAbF4CI1E0XVMAAAAASUVORK5CYII=' |
+	base64 -D >"$alpha/opaque.png"
+echo bad >"$alpha/bad.png"
+for fmt in heic $avif_out tiff; do
+	sips -s format "$fmt" -z 64 64 "$alpha/clear.png" --out "$alpha/from_$fmt.$fmt" >/dev/null 2>&1
+done
+cwebp -quiet -lossless "$alpha/clear.png" -o "$alpha/from_webp.webp"
+for f in clear.png one.png palette.png key.png clear.gif \
+	from_heic.heic ${avif_out:+from_avif.avif} from_tiff.tiff from_webp.webp; do
+	check "TRANSPARENT" "$("$res/Trim" --transparent "$alpha/$f")" "透過のある $f"
+	check "KEEP:$alpha/${f%.*}.jpg" "$("$res/convert.sh" "$alpha/$f" 85 jpeg)" "$f を jpeg へ変換"
+	rm -f "$alpha/${f%.*}.jpg"
+done
+for f in alpha/opaque.png a_jpeg.jpg a_png.png a_tiff.tiff a_heic.heic multi/one.gif; do
+	check "OPAQUE" "$("$res/Trim" --transparent "$work/$f")" "透過のない $f"
+done
+check "$alpha/opaque.jpg" "$("$res/convert.sh" "$alpha/opaque.png" 85 jpeg)" "opaque.png を jpeg へ変換"
+check "TRANSPARENT" "$("$res/Trim" --transparent "$alpha/bad.png")" "読めないファイル"
+check "FAIL:画像として読み込めない（壊れているか、対応していない形式）" \
+	"$("$res/convert.sh" "$alpha/bad.png" 85 jpeg 2>/dev/null)" "読めないファイルの理由は変わらない"
 
 # 構造をたどる規則。画像として読める必要はないので、最小のバイト列を並べる。
 inspect_bytes() {
