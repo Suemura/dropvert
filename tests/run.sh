@@ -326,6 +326,102 @@ case_png_to_webp() {
 	assert_dir_exactly "$case_dir" base.png base.webp
 }
 
+# 白黒の細かい点を並べた 64x64 の PNG を作る。画質 85 では元より大きくなり、可逆なら
+# 元より小さくなる。
+make_dots() {
+	# <出力パス>
+	base64 -D >"$1" <<'PNG'
+iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQAAAACCEkxzAAACS0lEQVR42gFAAr/9AJzWmf/xMSDYAMeMEZAZceCdBPTzgg8RWZTP
+BAAdKOnyZPehA/7//zKfDB0SA8nxo8jQFULzAruV5jz8YiXFAq0gxRYgDvOwAfBj68o48ULRBOnPhOgUGixZACv1RMlvN8EZAwn5
+KgPJHB/bA2cimRIWwalGA/Efre4eqx/SAlUr8xTW6d09A9r28AFIGXv9AA/hnsnm/lUEAwr9Zlm9ROvlA7Xp+RzYHA8IAA/GMMMS
+AqW4BKDqTyMjFiXkA8PBOD7rhqswBHBOrSUHq+f2BPlJmkzM9OYqBOedGe4jhsDSAgCz8cwW2CexBBKi3SEHXlYiANP/Dhgf42rB
+AIwGzee4Je/FAvvoOrczO/RlAQYjDtg0Ijw3AKvtlFXVOW/9AwmcDd8GMrIfAGDVz+ncVRwdAL0mgYr/NBLOAukPKsaY3Xa5AuLs
+QBYUmNoxAgTsV3L48T9dBMbMpToBvPPRATwb5z8ISo/AAPwX4p5LAdFKAjj6NkAOQBFbAXnLFgfQXMCkAdSaC5CY1jHfAgCMF4cD
+zNqLBBwSU8xCwQ4JAXEvFv/5KtdeA/kis78nZv1NA7831EstJpY+At4/69oP5ctsBOgjl08c8t/bA7dE2q4S92MqAVD91dy/IQPx
+AUUX8hqu/3TmAk7fgu7lr/oqAmgE5fqiBOmCAMr5Kg8ExccNAuFguTeaa9BYAtxQhpK21udJAII11JbSTeXsAaEFLvgLueX+BOvL
+JIQbO6mpAZUi0U2njMa1A/YOCJLB3jIK3yYHqAdl4UMAAAAASUVORK5CYII=
+PNG
+	[ -s "$1" ]
+}
+
+# 可逆で書かれた WebP か (可逆の画素は VP8L チャンクに入る)
+is_lossless_webp() {
+	[ -s "$1" ] && LC_ALL=C grep -q VP8L "$1"
+}
+
+# PNG を WebP にするとき、可逆のほうが小さければ可逆で書き出すこと
+case_png_prefers_smaller_lossless() {
+	local in="$case_dir/in" n out
+	mkdir -p "$in" "$case_dir/tmp"
+	make_dots "$in/a.png"
+	out=$(TMPDIR="$case_dir/tmp" "$conv" "$in/a.png" 85)
+	assert_eq "$in/a.webp" "$out" "出力パス"
+	is_lossless_webp "$in/a.webp" || bad "可逆のほうが小さいのに使っていない"
+	assert_eq "0" "$(count_files "$case_dir/tmp")" "一時ディレクトリの残り"
+	rm -f "$in/a.webp"
+
+	# 余白の切り出しは可逆の側にも効くこと
+	make_orientation_sandbox "$case_dir/bin" 1 "4 4 40 48 64 64"
+	out=$("$case_dir/bin/convert.sh" "$in/a.png" 85 webp 1)
+	is_lossless_webp "$out" || bad "余白あり: 可逆を使っていない"
+	assert_eq "40 48" "$(sips -g pixelWidth -g pixelHeight "$out" 2>/dev/null |
+		awk '/pixel/ {printf "%s%s", s, $2; s = " "}')" "余白あり: 寸法"
+	rm -f "$in/a.webp"
+
+	# 画質 N で大きく縮む画像 (写真など) では試さない
+	cp "$in/a.png" "$in/b.png"
+	pad_file "$in/b.png"
+	assert_eq "$in/b.webp" "$("$conv" "$in/b.png" 85)" "大きく縮む画像"
+	! is_lossless_webp "$in/b.webp" || bad "大きく縮む画像: 可逆を試している"
+
+	# JPEG は対象外。向きを直すと中間ファイルが PNG になるが、それでも試さない
+	sips -s format jpeg "$in/a.png" --out "$in/c.jpg" >/dev/null 2>&1
+	head -c 20000 /dev/zero >>"$in/c.jpg"
+	for n in 1 6; do
+		make_orientation_sandbox "$case_dir/bin" "$n"
+		assert_eq "$in/c.webp" "$("$case_dir/bin/convert.sh" "$in/c.jpg" 85)" "JPEG 向き $n"
+		! is_lossless_webp "$in/c.webp" || bad "JPEG 向き $n: 可逆を試している"
+		rm -f "$in/c.webp"
+	done
+}
+
+# 可逆の書き出しに失敗しても、画質 N の出力で成功すること
+case_png_lossless_failure_is_ignored() {
+	local kind action want in="$case_dir/in"
+	mkdir -p "$in" "$case_dir/bin"
+	make_dots "$in/a.png"
+	# 画質 85 の出力が元より大きいと捨てられるので、少しだけ大きくする
+	head -c 4000 /dev/zero >>"$in/a.png"
+	cwebp -quiet -q 85 -metadata icc "$in/a.png" -o "$case_dir/want.webp"
+	want=$(md5 -q "$case_dir/want.webp")
+	for kind in nonzero garbage empty; do
+		# $a はスタブの中で展開される。ここで展開させない。
+		# shellcheck disable=SC2016
+		case "$kind" in
+		nonzero) action='echo x >"$a"; exit 1' ;;
+		garbage) action='echo x >"$a"; exit 0' ;;
+		empty) action=': >"$a"; exit 0' ;;
+		esac
+		cat >"$case_dir/bin/cwebp" <<STUB
+#!/bin/bash
+case " \$* " in
+*" -lossless "*)
+	echo called >>"$case_dir/called.txt"
+	for a in "\$@"; do :; done
+	$action
+	;;
+esac
+exec "$(command -v cwebp)" "\$@"
+STUB
+		chmod +x "$case_dir/bin/cwebp"
+		rm -f "$case_dir/called.txt"
+		assert_eq "$in/a.webp" "$(PATH="$case_dir/bin:$PATH" "$conv" "$in/a.png" 85)" "$kind"
+		[ -s "$case_dir/called.txt" ] || bad "(前提) $kind: 可逆を試していない"
+		assert_eq "$want" "$(md5 -q "$in/a.webp")" "$kind: 画質 85 の出力と同じ"
+		rm -f "$in/a.webp"
+	done
+}
+
 case_jpeg_to_webp() {
 	setup base.jpg
 	out=$("$conv" "$case_dir/base.jpg" 85)
@@ -1977,6 +2073,8 @@ false" "$(cat "$case_dir/got.txt")" "文言と、保存できたかどうか"
 
 cases=(
 	case_png_to_webp
+	case_png_prefers_smaller_lossless
+	case_png_lossless_failure_is_ignored
 	case_jpeg_to_webp
 	case_uppercase_jpg_to_webp
 	case_tiff_to_webp
