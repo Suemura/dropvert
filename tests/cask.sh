@@ -13,7 +13,8 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 tap="dropvert-test/local"
 cask="$tap/dropvert"
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+# NO_AUTOREMOVE が無いと、brew uninstall のついでに無関係な formula まで消えうる
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTOREMOVE=1
 
 if ! command -v brew >/dev/null 2>&1; then
 	echo "Homebrew がありません" >&2
@@ -41,6 +42,8 @@ cleanup() {
 		brew uninstall --cask "$cask" >/dev/null 2>&1
 	fi
 	if [ -e "$tap_dir" ]; then
+		# 途中で失敗すると、install が付けた信頼の登録が残る
+		brew untrust --cask "$cask" >/dev/null 2>&1
 		brew untap "$tap" >/dev/null 2>&1
 	fi
 	rm -rf "$work"
@@ -66,11 +69,12 @@ tarball="$work/v$version.tar.gz"
 git -C "$here" archive --format=tar.gz --prefix="dropvert-$version/" -o "$tarball" HEAD || exit 1
 sha=$(shasum -a 256 "$tarball" | cut -d ' ' -f 1)
 
-brew tap-new --no-git "$tap" >/dev/null || exit 1
-mkdir -p "$tap_dir/Casks"
+# brew tap-new は使わない (Homebrew の開発者モードが有効になったまま残る)
+mkdir -p "$tap_dir/Casks" || exit 1
 cp "$here/packaging/Casks/dropvert.rb" "$tap_dir/Casks/dropvert.rb"
-# 書き方の検査は、差し替える前の公開する内容に対して行う
-brew style "$tap_dir/Casks/dropvert.rb"
+# 書き方の検査は、差し替える前の公開する内容に対して行う。
+# HOMEBREW_DEVELOPER をこの 1 回だけ付けるのも、開発者モードを残さないため
+HOMEBREW_DEVELOPER=1 brew style "$tap_dir/Casks/dropvert.rb"
 check "0" "$?" "brew style"
 
 sed -e "s|^  url .*|  url \"file://$tarball\"|" -e "s|^  sha256 .*|  sha256 \"$sha\"|" \
@@ -93,7 +97,9 @@ check "$version" \
 	"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" \
 	"アプリの版"
 # 検疫属性が付いていると、公証の無いアプリは Gatekeeper に止められる
-check "" "$(xattr -r "$app" | grep com.apple.quarantine)" "検疫属性が無い"
+attrs=$(/usr/bin/xattr -r "$app")
+check "0" "$?" "(前提) 拡張属性の読み取り"
+check "" "$(printf '%s\n' "$attrs" | grep com.apple.quarantine)" "検疫属性が無い"
 "$here/tests/bundle.sh" "$app" >"$work/bundle.log" 2>&1
 status=$?
 grep -v '^PASS' "$work/bundle.log"
@@ -103,5 +109,8 @@ brew uninstall --cask "$cask"
 check "0" "$?" "brew uninstall --cask"
 [ ! -e "$app" ]
 check "0" "$?" "アプリが消えている"
+brew untap "$tap" >/dev/null 2>&1
+[ ! -e "$tap_dir" ]
+check "0" "$?" "テスト用の tap が消えている"
 
 exit "$fail"

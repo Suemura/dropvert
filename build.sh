@@ -88,7 +88,7 @@ webp_tools="$build_tmp/webp"
 mkdir -p "$webp_tools"
 tar -xzf "$webp_archive" -C "$webp_tools" --strip-components 2 \
 	"$webp_name/bin/cwebp" "$webp_name/bin/gif2webp"
-cp "$src_dir/THIRD_PARTY_LICENSES.txt" "$webp_tools/"
+cp -X "$src_dir/THIRD_PARTY_LICENSES.txt" "$webp_tools/"
 # ブラウザで取得したファイルを .cache/ に置いた場合、検疫属性が付いていることがある
 xattr -c "$webp_tools/cwebp" "$webp_tools/gif2webp"
 codesign --force --sign - "$webp_tools/cwebp"
@@ -99,12 +99,14 @@ rm -rf "$app"
 
 osacompile -o "$app" "$src_dir/Dropvert.applescript"
 
-# スクリプトを bundle 内 Resources に同梱 (path to resource で参照される)
-cp "$src_dir/convert.sh" "$app/Contents/Resources/convert.sh"
+# スクリプトを bundle 内 Resources に同梱 (path to resource で参照される)。
+# ダウンロードしたソースには検疫属性が付いている (Homebrew の cask も同じ)。手元で
+# 作ったアプリに引き継がないよう、cp は -X で拡張属性を写さない。
+cp -X "$src_dir/convert.sh" "$app/Contents/Resources/convert.sh"
 chmod +x "$app/Contents/Resources/convert.sh"
-cp "$src_dir/run.sh" "$app/Contents/Resources/run.sh"
+cp -X "$src_dir/run.sh" "$app/Contents/Resources/run.sh"
 chmod +x "$app/Contents/Resources/run.sh"
-cp "$src_dir/trash.js" "$app/Contents/Resources/trash.js"
+cp -X "$src_dir/trash.js" "$app/Contents/Resources/trash.js"
 cp "$build_tmp/Prefs" "$app/Contents/Resources/Prefs"
 chmod +x "$app/Contents/Resources/Prefs"
 # Trim は convert.sh が自分と同じディレクトリから探すので、必ず並べて置く

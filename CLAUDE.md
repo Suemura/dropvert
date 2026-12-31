@@ -315,6 +315,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 - **macOS のツールが書き出す TIFF はタイル形式で、`cwebp` が読めません**（`TIFF tile dimension (512 x 512) is too large.`）。`sips` や Preview で作った TIFF がこれに当たります。`convert.sh` は TIFF を `sips` で PNG に中間変換してから `cwebp` に渡す経路に回しています。`cwebp` へ直接渡す形に戻さないでください（タイルでもストリップでも読めるのは `sips` を通す経路だけです）
 - **`NSFileManager` の `trashItemAtURL` は GUI セッションがなくても動きます**。GitHub Actions の `macos-latest`（SSH セッションすら無い状態）で実測したところ、ファイルは `~/.Trash` へ移動し、`trash.js` は成功どおり 0 バイトを返しました。ゴミ箱への移動を CI のテストに含めても構いません（Finder への AppleEvent だったら権限が無くて動きません）
 - **GitHub の tarball は「`dropvert-<版>/`」のフォルダに包まれていて、Homebrew はそれを剥がしません**。cask から `build.sh` を直下のパスで呼ぶと見つからずに失敗します。タグ名の `v` はフォルダ名に付きません
+- **ソースを bundle に写す `cp` の `-X` を外さないでください**。ダウンロードしたソースには検疫属性が付いていて、macOS の `cp` はそれも写します。Homebrew の cask でビルドすると、アプリの中の `convert.sh` や `trash.js` に属性が残りました（実測）
 - **cask の書き方は Homebrew の版上げで変わります**。`preflight do` と `url` の `verified:` は非推奨になり、`--no-quarantine` は無くなりました。リリース前に最新の Homebrew で `./tests/cask.sh` を通してください
 - **`lint.sh` は shellcheck / shfmt が無いと `SKIP` して exit 0 を返します**。CI でそのまま使うと「入っていないから緑」になるため、ワークフロー側で `command -v` による存在確認と、ログに `SKIP` が出たら失敗させる歯止めを置いています。`lint.sh` 側に strict モードを足していないのは、ローカルでは brew を必須にしたくないためです
 - **シェルのコメントの最初の単語を `shellcheck` にしないでください**。shellcheck はコメント先頭の `shellcheck` を directive として解釈しようとし、続きが `key=value` の形でないと SC1073 / SC1072 のエラーになります（日本語の説明文でも同様）。また directive 行に `--` などで理由を続けて書くのも同じエラーになります。disable の理由は directive の**前の行**に、`shellcheck` という単語を行頭以外に置いて書いてください（`lint.sh` と `run.sh` で実際に 2 回踏んだ罠です）

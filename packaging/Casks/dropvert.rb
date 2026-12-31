@@ -28,6 +28,8 @@ cask "dropvert" do
   depends_on arch: :arm64
   depends_on macos: :sequoia
 
+  app "Dropvert.app"
+
   # 展開したソースをその場でビルドし、成果物を app artifact として渡す。
   # installer script: ではなく preflight_steps + app にしているのは、artifact を
   # 持たない形にすると brew uninstall がアプリを消せなくなるため。
@@ -40,8 +42,6 @@ cask "dropvert" do
         network_access: true,
         print_stdout:   true
   end
-
-  app "Dropvert.app"
 
   zap trash: "~/Library/Preferences/io.github.suemura.dropvert.plist"
 end

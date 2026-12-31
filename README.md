@@ -237,15 +237,17 @@ echo 0.2.0 > VERSION
 # 2. cask 雛形の version も同じ値にする
 # 3. 一致とビルドを確認する
 ./lint.sh && ./tests/run.sh && ./build.sh
-# 4. PR を作ってマージする
+# 4. コミットして、cask を最新の Homebrew で確認する（コミット済みの内容を使う）
 git commit -am "chore: v0.2.0"
+brew update && ./tests/cask.sh
+# 5. PR を作ってマージする
 git push -u origin chore/v0.2.0
 gh pr create --base main --title "chore: v0.2.0" --body "バージョンを 0.2.0 に上げる"
 
-# 5. マージ後、main でタグを打つ
+# 6. マージ後、main でタグを打つ
 git switch main && git pull
 git tag v0.2.0 && git push origin v0.2.0
-# 6. GitHub Release を作る（tarball が自動で添付される）
+# 7. GitHub Release を作る（tarball が自動で添付される）
 gh release create v0.2.0 --generate-notes
 ```
 
