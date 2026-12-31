@@ -31,10 +31,10 @@ PR: $ARGUMENTS
 
 #### 修正指摘の場合
 
-- 指摘が**妥当**か判断する（コードの文脈、CLAUDE.md の「設計上の原則」「注意点」、技術的正当性を考慮）
+- 指摘が**妥当**か判断する（コードの文脈、CLAUDE.md の「設計上の原則」「注意点」と、その表で対応する `.claude/rules/` の文書、技術的正当性を考慮）
 - **妥当な場合**: コードを修正し、コメントに対応した旨を返信
 - **妥当でない場合**: 理由を説明する返信を投稿（コードは変更しない）
-- CLAUDE.md の「注意点」に明記された事情（Finder を使わない・`kill -0` を使わない・パイプを足さない・`noclobber` 予約を維持する等）に反する修正を求められた場合は、コードを変更せず理由を添えて [対応不要] とする
+- CLAUDE.md の「注意点」や `.claude/rules/` の文書に明記された事情（Finder を使わない・`kill -0` を使わない・パイプを足さない・`noclobber` 予約を維持する等）に反する修正を求められた場合は、コードを変更せず理由を添えて [対応不要] とする
 
 #### 質問の場合
 
@@ -76,7 +76,7 @@ gh api repos/{OWNER}/{REPO}/pulls/{PR_NUMBER}/comments/{COMMENT_ID}/replies \
 ./tests/bundle.sh ~/Applications/Dropvert.app   # 同梱物を含む変換
 ```
 
-- 変更した層に応じて、CLAUDE.md「テスト方法」の該当ケースを実際に実行して確認する:
+- 変更した層に応じて、docs/manual-testing.md の該当ケースを実際に実行して確認する:
   - `convert.sh` を変更 → PNG / JPEG / `.JPG` / HEIC / `.webp`（`SKIP`）/ 壊れたファイル（`FAIL:`、残骸なし）/ 出力名の衝突
   - `run.sh` を変更 → 上記に加えて並列度 1 と `hw.ncpu` で結果一致、同一出力名を狙う入力（`a.png` と `a.tiff`）、同一入力の多重並列
   - `Dropvert.applescript` を変更 → `open -a ~/Applications/Dropvert.app ...` でドロップ相当を実行し、進捗ウィンドウ・停止ボタン・通知・ゴミ箱への移動を確認

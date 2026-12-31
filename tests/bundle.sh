@@ -77,7 +77,7 @@ check "0" "$?" "アプリアイコンはリポジトリの ICNS と一致"
 sips -s format png "$res/Dropvert.icns" --out "$work/app-icon.png" >/dev/null 2>&1
 check "0" "$?" "アプリアイコンは macOS で読み込める"
 check "1" "$([ -s "$work/app-icon.png" ] && echo 1)" "アプリアイコンの画像が生成された"
-# 128px 未満の PNG を入れると、小さい表示が壊れる (CLAUDE.md「注意点」参照)
+# 128px 未満の PNG を入れると、小さい表示が壊れる (.claude/rules/build.md 参照)
 check "ic07 ic08 ic09 ic10 ic13 ic14" "$(icns_types "$res/Dropvert.icns")" \
 	"アプリアイコンは 128px 以上の画像だけ"
 # macOS 26 では、この 2 つが残っていると既定のアイコンが表示される

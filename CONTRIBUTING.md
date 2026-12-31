@@ -1,6 +1,6 @@
 # 開発者向けの説明
 
-使い方は [README.md](README.md) を見てください。ここでは、ソースからのビルド、内部の仕組み、テスト、リリースの手順を説明します。設計上の原則と、macOS 固有の落とし穴は [CLAUDE.md](CLAUDE.md) にまとめています。コードを変える前に、一度目を通してください。
+使い方は [README.md](README.md) を見てください。ここでは、ソースからのビルド、内部の仕組み、テスト、リリースの手順を説明します。設計上の原則は [CLAUDE.md](CLAUDE.md) に、macOS 固有の落とし穴は触るファイルごとに [.claude/rules/](.claude/rules/) にまとめています（どれを読むかは CLAUDE.md「注意点」の表にあります）。コードを変える前に、一度目を通してください。
 
 不具合の報告や要望は [Issue](https://github.com/Suemura/dropvert/issues) へ、修正は Pull Request で送ってください。機能の追加は、作り始める前に Issue で相談してください。設定や操作を増やさないことを優先しているため、見送る場合があります。
 
@@ -48,13 +48,16 @@ dropvert/
 │   └── Casks/
 │       └── dropvert.rb   # Homebrew cask の雛形（未公開。「リリース」を参照）
 ├── tests/                # 自動テスト（開発用。アプリには同梱されない）
+├── docs/
+│   └── manual-testing.md # 手で確かめる項目の一覧
+├── .claude/rules/        # ファイルごとの仕様と、macOS 固有の落とし穴
 ├── THIRD_PARTY_LICENSES.txt  # 同梱する WebP ツールのライセンス
 ├── .editorconfig
 ├── README.md             # 利用者向けの説明（日本語）
 ├── README.en.md          # 利用者向けの説明（英語）
 ├── CONTRIBUTING.md       # このファイル
 ├── SECURITY.md           # セキュリティの問題の報告方法
-├── CLAUDE.md
+├── CLAUDE.md             # 設計上の原則と、スクリプト間の契約
 └── LICENSE
 ```
 
@@ -141,7 +144,18 @@ brew install shellcheck shfmt
 ./tests/bundle.sh ~/Applications/Dropvert.app
 ```
 
-push と Pull Request では GitHub Actions（macOS 15 と最新版）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。
+push と Pull Request では GitHub Actions（macOS 15 と最新版）が同じチェックとテスト、ビルド・署名検証を自動で実行します。ドラッグ&ドロップの操作そのものは自動化されていないため、手元での確認が必要です。確認する項目は [docs/manual-testing.md](docs/manual-testing.md) にあります。
+
+## 同梱している WebP ツールの更新
+
+新しい正式版が出ると、`.github/workflows/libwebp.yml` が週に 1 回の確認で Issue を作ります。版の更新は自動では行いません。
+
+版を上げる手順:
+
+1. [配布元](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/index.html)の `libwebp-<版>-mac-arm64.tar.gz` を取得し、`shasum -a 256` の値と版を `build.sh` に書く
+2. `otool -L`（`/usr/lib` 以外に依存していないか）と `otool -l` の `minos`（対応する macOS）を確認し、変わっていれば README.md と README.en.md の必要環境を直す
+3. `strings -a cwebp` で静的にリンクされたライブラリと版を調べ、`THIRD_PARTY_LICENSES.txt` を更新する。**GPL の JBIG-KIT などが増えていたら同梱しない**
+4. `./build.sh` のあと `./tests/bundle.sh <Dropvert.app>` を実行する
 
 ## リリース
 

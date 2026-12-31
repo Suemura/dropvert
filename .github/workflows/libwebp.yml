@@ -2,7 +2,7 @@ name: libwebp の新版を確認
 
 # build.sh に固定している libwebp より新しい正式版が出ていたら、Issue を 1 件作る。
 # 版の更新は自動では行わない (同梱してよいかをライセンスと依存先まで確かめる
-# 必要があるため。手順は CLAUDE.md「同梱している WebP ツール」)。
+# 必要があるため。手順は CONTRIBUTING.md「同梱している WebP ツールの更新」)。
 #
 # 定期実行は、リポジトリに 60 日動きがないと GitHub が止める。止まったときは
 # Actions の画面から有効に戻せる。
@@ -71,6 +71,6 @@ jobs:
           "\`build.sh\` に固定している版より新しい libwebp が出ています。
 
           - 変更点（脆弱性の修正が含まれるか）: https://github.com/webmproject/libwebp/blob/v$LATEST/NEWS
-          - 版を上げる手順: \`CLAUDE.md\`「同梱している WebP ツール」
+          - 版を上げる手順: \`CONTRIBUTING.md\`「同梱している WebP ツールの更新」
 
           macOS 用のバイナリは、タグより遅れて公開されることがあります。見送る場合は、この Issue を閉じれば同じ版では再び作られません。"

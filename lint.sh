@@ -5,7 +5,7 @@
 # 未インストールの shfmt / shellcheck は該当の層を SKIP して続行する (exit 0 のまま)。
 # 導入は: brew install shellcheck shfmt
 # (語順が不自然なのはコメント先頭語 shellcheck が directive 扱いされるため。
-#  CLAUDE.md「注意点」参照)
+#  .claude/rules/shell.md 参照)
 # osacompile / swiftc はこのプロジェクトの開発に必須なので、欠けていれば NG。
 set -u
 
@@ -43,7 +43,7 @@ run_check() {
 
 # 1. bash -n — shellcheck が SKIP の環境でも構文だけは常に担保する。
 # ただし bash 3.2 の「set -u 下の空配列展開」は bash -n では検出できない
-# (実行して初めて落ちる)。CLAUDE.md「注意点」参照。
+# (実行して初めて落ちる)。.claude/rules/shell.md 参照。
 for f in "${shell_files[@]}"; do
 	# 表示はリポジトリ相対にする (run.sh と tests/run.sh を取り違えないため)
 	run_check "bash -n ${f#"$here"/}" bash -n "$f"

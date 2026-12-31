@@ -62,7 +62,7 @@ cp "$src_dir/assets/Dropvert.icns" "$build_tmp/Dropvert.icns"
 # ものは依存する dylib が多く、ビルドした macOS より古い環境で動かない)。
 # Apple シリコン用だけを入れる。
 # 版を上げるときは、下の 2 つと THIRD_PARTY_LICENSES.txt を一緒に更新すること。
-# 手順は CLAUDE.md「同梱している WebP ツール」を参照。
+# 手順は CONTRIBUTING.md「同梱している WebP ツールの更新」を参照。
 webp_version="1.6.0"
 webp_sha256="bc6bf84cc70f3f8574fba797d1e4a7dea4feebe9fa4be919f202413ea2b3b8f2"
 webp_name="libwebp-$webp_version-mac-arm64"
