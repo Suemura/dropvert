@@ -38,15 +38,16 @@ sips -s format png /System/Library/CoreServices/DefaultDesktop.heic --out /tmp/t
 ./convert.sh /tmp/t/a.png 85          # 第 3 引数を省略すると webp
 ./convert.sh /tmp/t/a.png 85 avif     # webp / avif / jpeg / png
 ./convert.sh /tmp/t/a.png 85 webp 1   # 第 4 引数の 1 で単色余白を切り落とす
+./convert.sh /tmp/t/a.png 85 webp 0 1 # 第 5 引数の 1 で、元より大きくなる出力を捨てる
 
 # 複数ファイルをまとめて（第 3 引数は並列度。0 で hw.ncpu、1 で逐次）
 ls /tmp/t/*.png > /tmp/t.list
 ./run.sh /tmp/t.list 85 0
 
 # 第 4 引数に作業ディレクトリを渡すと進行度を覗ける（別のシェルで results/ を数える）
-# 第 5 引数は出力形式、第 6 引数は余白トリム
+# 第 5 引数は出力形式、第 6 引数は余白トリム、第 7 引数は元より大きくなる出力を捨てるか
 WD=$(mktemp -d -t dropvert-work)
-./run.sh /tmp/t.list 85 0 "$WD" avif 1
+./run.sh /tmp/t.list 85 0 "$WD" avif 1 1
 ```
 
 余白トリムを試すときは `Trim` をローカルにビルドしておいてください。`convert.sh` は自分と
@@ -111,8 +112,9 @@ defaults delete io.github.suemura.dropvert trimPadding   # 触ったキーだけ
 ## 透過画像と、元より大きくなる画像
 
 - 透過 PNG と、ふつうのスクリーンショットを JPEG 設定でドロップ → 透過 PNG だけ元が残ること
-- 強く圧縮した JPEG を画質「可逆」の WebP 設定でドロップ → 出力が増えず、元が残り、通知が「0 件変換 / 1 件は元より大きくなるため変換せず」になること
-- 同じ JPEG を HEIC にしてドロップ → 大きくなっても変換されること
+- 強く圧縮した JPEG を画質「可逆」の WebP 設定でドロップ → 変換されて元がゴミ箱へ行き、通知に「%増加」が出ること
+- `skipLarger` を `on` にして同じ JPEG をドロップ → 出力が増えず、元が残り、通知が「0 件変換 / 1 件は元より大きくなるため変換せず」になること
+- `skipLarger` が `on` のまま、同じ JPEG を HEIC にしてドロップ → 大きくなっても変換されること
 
 ## 進行度の表示
 
@@ -167,9 +169,12 @@ defaults delete io.github.suemura.dropvert trimPadding   # 触ったキーだけ
 - macOS 15 で `format` を `avif` にしてドロップ → 案内のアラートが出て、元ファイルが残ること
 - `originalAction` を `keep` にしてドロップ → 変換後も元ファイルが残ること
 - `trimPadding` を `on` にしてドロップ → 単色余白が切り落とされること。未設定なら切り落とされないこと
-- 不正な値（`format=bogus` / `quality=999` / `originalAction=nonsense` / `trimPadding=yes`）を書いてドロップ → 既定値で動くこと
+- `showResult` を `on` にしてドロップ → 通知の代わりに「Dropvert: 変換結果」のダイアログが 1 つ出ること。全件が対象外（`.webp` だけ）のときと、「停止」を押したときも出ること
+- 同じ設定で、変換中に別のアプリへ切り替える → ダイアログに気づけること。出ている間に、元ファイルがすでにゴミ箱にあること
+- 同じ設定で、壊れたファイルを混ぜてドロップ → 失敗のアラートだけが出て、結果のダイアログは重ねて出ないこと
+- 不正な値（`format=bogus` / `quality=999` / `originalAction=nonsense` / `trimPadding=yes` / `skipLarger=yes` / `showResult=1`）を書いてドロップ → 既定値で動くこと
 - 設定ウィンドウを起動しただけ（何も操作せず閉じる）→ plist が作られないこと、保存済みの値が書き換わらないこと
-- 4 キーが `defaults read-type` で `string` を返すこと
+- 6 キーが `defaults read-type` で `string` を返すこと
 - **設定ウィンドウを開いたままドロップ** → 待たされずに変換が始まり、ウィンドウも生き残ること
 - ダブルクリックを繰り返す → `Prefs` のプロセスが 1 つのままで、ウィンドウが二重に開かないこと
 - `Contents/Resources/Prefs` を消したアプリのコピー（再署名する）を開く → 「設定画面を開けません」のアラートが出ること
@@ -183,6 +188,6 @@ defaults delete io.github.suemura.dropvert trimPadding   # 触ったキーだけ
 - スライダーを目盛りの名前（低 / 標準 / 高）の真上に合わせると、キャプションにも同じ名前が出る
 - VoiceOver（⌘F5）でスライダーに合わせると「画質」と読み上げられる
 - PNG に切り替えるとスライダーが無効になり、WebP に戻すと元の値で復帰する
-- 「デフォルトに戻す」で 4 項目とも既定値の表示に戻る（余白削除のチェックは外れる）
-- 余白削除のチェックボックスと説明文が、元ファイルのチェックボックスと重ならずに並んでいる
+- 「デフォルトに戻す」で 6 項目とも既定値の表示に戻る（チェックは「ゴミ箱に入れる」だけが付く）
+- 4 つのチェックボックスと説明文が、切れたり重なったりせずに並んでいる
 - ⌘W / ⌘Q でウィンドウが閉じる

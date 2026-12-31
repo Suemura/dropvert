@@ -80,6 +80,22 @@ enum Pref {
 		offValue: "off",
 		onIsDefault: false)
 
+	/// 元より大きくなった出力を捨てる。既定は off (大きくなっても変換する)。
+	static let skipLarger = CheckSpec(
+		key: "skipLarger",
+		title: L.skipLargerCheckbox,
+		onValue: "on",
+		offValue: "off",
+		onIsDefault: false)
+
+	/// 失敗が無いときも、結果を通知ではなくダイアログで出す。既定は off。
+	static let showResult = CheckSpec(
+		key: "showResult",
+		title: L.showResultCheckbox,
+		onValue: "on",
+		offValue: "off",
+		onIsDefault: false)
+
 	static let qualityKey = "quality"
 	static let qualityFallback = "85"
 
@@ -90,7 +106,8 @@ enum Pref {
 	/// それ以外の形式では「最高品質」として扱われる。
 	static let formatsWithLossless: Set<String> = ["webp"]
 
-	static let allKeys = [qualityKey, format.key, original.key, trim.key]
+	static let allKeys = [qualityKey, format.key, original.key, trim.key,
+	                      skipLarger.key, showResult.key]
 
 	/// スライダーの最右の位置。ここに合わせると quality に "lossless" を書く。
 	static let losslessTick = 101.0
@@ -116,6 +133,10 @@ enum L {
 	static let originalNote = "変換に失敗したファイルは、どちらの設定でも削除されません。"
 	static let trimCheckbox = "単色で塗りつぶされた余白を自動で削除する"
 	static let trimNote = "完全に同じ色が続いている部分だけを削ります。GIF は対象外です。"
+	static let skipLargerCheckbox = "元より大きくなる画像は変換しない"
+	static let skipLargerNote = "WebP / AVIF への変換が対象です。HEIC や TIFF などは対象外です。"
+	static let showResultCheckbox = "変換完了時に結果をダイアログで表示する"
+	static let showResultNote = "ダイアログを閉じるまで、次のドロップは処理されません。"
 	static let resetButton = "デフォルトに戻す"
 	static let dropHint = "画像ファイルをこのアプリのアイコンにドラッグ&ドロップすると変換します。"
 
@@ -281,6 +302,8 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 	private var formatPopUp: NSPopUpButton!
 	private var originalCheck: NSButton!
 	private var trimCheck: NSButton!
+	private var skipLargerCheck: NSButton!
+	private var showResultCheck: NSButton!
 
 	init(store: Store) {
 		self.store = store
@@ -341,6 +364,8 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 
 		originalCheck = makeCheckBox(Pref.original, store)
 		trimCheck = makeCheckBox(Pref.trim, store)
+		skipLargerCheck = makeCheckBox(Pref.skipLarger, store)
+		showResultCheck = makeCheckBox(Pref.showResult, store)
 
 		let separator = NSBox()
 		separator.boxType = .separator
@@ -369,6 +394,10 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 			makeLabel(L.originalNote, small: true, secondary: true),
 			trimCheck,
 			makeLabel(L.trimNote, small: true, secondary: true),
+			skipLargerCheck,
+			makeLabel(L.skipLargerNote, small: true, secondary: true),
+			showResultCheck,
+			makeLabel(L.showResultNote, small: true, secondary: true),
 			hint,
 			resetRow,
 		])
@@ -382,6 +411,8 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 		stack.setCustomSpacing(16, after: separator)
 		stack.setCustomSpacing(2, after: originalCheck)
 		stack.setCustomSpacing(2, after: trimCheck)
+		stack.setCustomSpacing(2, after: skipLargerCheck)
+		stack.setCustomSpacing(2, after: showResultCheck)
 
 		stack.translatesAutoresizingMaskIntoConstraints = false
 		let content = NSView()
@@ -469,6 +500,8 @@ final class PrefsWindowController: NSObject, NSWindowDelegate {
 		formatPopUp.selectItem(at: index)
 		originalCheck.state = Pref.original.onIsDefault ? .on : .off
 		trimCheck.state = Pref.trim.onIsDefault ? .on : .off
+		skipLargerCheck.state = Pref.skipLarger.onIsDefault ? .on : .off
+		showResultCheck.state = Pref.showResult.onIsDefault ? .on : .off
 		refreshQualityUI()
 	}
 

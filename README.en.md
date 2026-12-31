@@ -49,7 +49,7 @@ Keep the app in the Dock or on the desktop so it is easy to drop files on.
 1. Drop one or more images onto the `Dropvert.app` icon.
 2. A progress window shows how many files are done. Press the stop button to cancel; files not yet started are left untouched.
 3. The converted files appear in the same folder, and the originals move to the Trash.
-4. A notification shows the number of files and the total size before and after. If anything failed, a dialog lists the files and the reasons.
+4. A notification shows the number of files and the total size before and after (you can [choose a dialog instead](#settings)). If anything failed, a dialog lists the files and the reasons.
 
 Existing files are never overwritten. If `photo.webp` already exists, the new file is named `photo-1.webp`. Folders are not converted.
 
@@ -62,11 +62,11 @@ You can also select images in Finder, right-click, and choose **Open With > Drop
 
 ### When the original stays
 
-Whatever your settings are, the original stays in place when:
+Even when originals are set to go to the Trash, the original stays in place when:
 
 - an animation or a multi-page image became a single image (animated GIF to WebP keeps the animation, so that original is moved to the Trash as usual)
 - an image with transparency was converted to JPEG
-- a PNG, JPEG, GIF, WebP or AVIF file would become larger as WebP or AVIF (the converted file is discarded, except when margins were trimmed)
+- you turned on "元より大きくなる画像は変換しない" and the converted file would be larger (see [Settings](#settings)). By default, images are converted even if they become larger
 - the file is already in the output format (unless margins are trimmed)
 - the conversion failed, the image could not be read, or a JPEG, PNG, HEIC or AVIF file was cut off partway
 
@@ -98,6 +98,8 @@ AVIF, JPEG and PNG files keep the location, so take care before publishing photo
 | 画質 | Quality, `0` to `100`. The far right (可逆) is lossless for WebP, and the highest quality for JPEG and AVIF. Not used for PNG. When converting PNG files to WebP, lossless is used at any quality if it gives a smaller file | `85` |
 | 変換に成功した元ファイルをゴミ箱に入れる | Move originals to the Trash after a successful conversion | On |
 | 単色で塗りつぶされた余白を自動で削除する | Trim solid-color margins. Only pixels of exactly the same color are removed. Files already in the output format are then re-encoded too. Not applied to GIF | Off |
+| 元より大きくなる画像は変換しない | Discard the converted file and keep the original if the result would be larger. Applies to PNG, JPEG, GIF, WebP and AVIF files converted to WebP or AVIF, except when margins were trimmed | Off |
+| 変換完了時に結果をダイアログで表示する | Show the result in a dialog instead of a notification. Files dropped before you close the dialog are not processed | Off |
 | デフォルトに戻す | Restore the defaults | |
 
 ## Privacy

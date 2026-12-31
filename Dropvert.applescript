@@ -10,6 +10,8 @@ property defaultQuality : "85"
 property defaultFormat : "webp"
 property defaultOriginal : "trash"
 property defaultTrim : "off"
+property defaultSkipLarger : "off"
+property defaultShowResult : "off"
 -- 同時に変換する数。"0" で CPU コア数 (hw.ncpu)、"1" で逐次実行
 property parallelism : "0"
 -- 進行度を確認する間隔 (秒)。変換が終わってから通知までの待ち時間の上限にもなる。
@@ -79,6 +81,11 @@ on open droppedItems
 		set theTrim to "1"
 	else
 		set theTrim to "0"
+	end if
+	if skipLarger of s is "on" then
+		set theSkipLarger to "1"
+	else
+		set theSkipLarger to "0"
 	end if
 
 	-- cwebp の存在確認。WebP だけは sips が書き出せず外部コマンドに頼るため、
@@ -174,7 +181,7 @@ on open droppedItems
 		-- run.sh をバックグラウンドで起動し、PID を受け取って自分でポーリングする。
 		-- これで do shell script の暗黙のタイムアウト (2 分) にもかからない。
 		try
-			set runnerPID to do shell script shellPrefix & "/bin/bash " & quoted form of runnerPath & " " & quoted form of listPath & " " & quoted form of theQuality & " " & quoted form of parallelism & " " & quoted form of workDir & " " & quoted form of theFormat & " " & quoted form of theTrim & " >" & quoted form of outPath & " 2>&1 </dev/null & echo $!"
+			set runnerPID to do shell script shellPrefix & "/bin/bash " & quoted form of runnerPath & " " & quoted form of listPath & " " & quoted form of theQuality & " " & quoted form of parallelism & " " & quoted form of workDir & " " & quoted form of theFormat & " " & quoted form of theTrim & " " & quoted form of theSkipLarger & " >" & quoted form of outPath & " 2>&1 </dev/null & echo $!"
 		on error errMsg
 			my removeFile(listPath)
 			my removeDir(workDir)
@@ -346,7 +353,7 @@ on open droppedItems
 	-- 設定によらず元を残している
 	if keptCount > 0 then set msg to msg & "（" & (keptCount as text) & " 件は変換で失われる情報があるため、元を残しました）"
 	if cancelled then set msg to "中止 — " & msg
-	-- 出力を捨てて元だけを残したもの (WebP / AVIF のとき)
+	-- 出力を捨てて元だけを残したもの (大きくなる画像を変換しない設定のとき)
 	if largerCount > 0 then set msg to msg & " / " & (largerCount as text) & " 件は元より大きくなるため変換せず"
 	if skippedCount > 0 then set msg to msg & " / " & my skipText(skippedCount, theFormat)
 	if unprocessedCount > 0 then set msg to msg & " / " & (unprocessedCount as text) & " 件未処理"
@@ -365,6 +372,9 @@ on open droppedItems
 			set detail to my failureText(failedList)
 			if logSaved then set detail to detail & return & return & "詳細: ~/Library/Logs/Dropvert.log"
 			display alert "Dropvert: 一部失敗" message msg & return & return & detail as warning
+		else if showResult of s is "on" then
+			-- 閉じるまで次のドロップは処理されない (失敗のアラートと同じ)
+			display alert "Dropvert: 変換結果" message msg
 		else
 			display notification msg with title "Dropvert" sound name "Glass"
 		end if
@@ -394,7 +404,11 @@ on loadSettings()
 	if o is not in {"trash", "keep"} then set o to defaultOriginal
 	set t to my readPref("trimPadding", defaultTrim)
 	if t is not in {"on", "off"} then set t to defaultTrim
-	return {quality:q, fmt:f, orig:o, trim:t}
+	set l to my readPref("skipLarger", defaultSkipLarger)
+	if l is not in {"on", "off"} then set l to defaultSkipLarger
+	set r to my readPref("showResult", defaultShowResult)
+	if r is not in {"on", "off"} then set r to defaultShowResult
+	return {quality:q, fmt:f, orig:o, trim:t, skipLarger:l, showResult:r}
 end loadSettings
 
 -- 0〜100 の整数、または lossless だけを通す。"85.5" や "０" のような
