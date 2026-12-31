@@ -19,7 +19,7 @@ macOS 用の、極めてシンプルな画像コンバータ。
 
 ## 必要環境
 
-- Apple シリコンの Mac と macOS 15 以降（AVIF への変換は macOS 26 以降。macOS 15 では AVIF を書き出せず、変換に失敗して元ファイルが残ります）
+- Apple シリコンの Mac と macOS 15 以降（AVIF への変換は macOS 26 以降。macOS 15 で AVIF を選ぶと、変換せずに案内を表示します）
 
 WebP への変換に使うツール（[libwebp](https://developers.google.com/speed/webp/download) の `cwebp` / `gif2webp`）はアプリに同梱しているので、別途インストールする必要はありません。AVIF / JPEG / PNG への変換は macOS 標準の `sips` だけで動きます。
 

@@ -1139,6 +1139,14 @@ OSA
 100 B → 100.0 KB（99900%増加）" "$got" "サイズの文言 (不正な値は空)"
 }
 
+# AVIF を書き出せない macOS で変換を始めずに案内するための判定。
+case_applescript_can_write_avif() {
+	local want=true
+	[ -n "$avif_out" ] || want=false
+	osacompile -o "$case_dir/d.scpt" "$repo/Dropvert.applescript"
+	assert_eq "$want" "$(osascript -e "(load script POSIX file \"$case_dir/d.scpt\")'s canWriteAvif()")" "AVIF を書き出せるか"
+}
+
 # 設定の読み出し。Dropvert.applescript の loadSettings を直接呼ぶ。
 # 保存先はケースのディレクトリに作る plist へ差し替え、利用者の設定は読み書きしない
 # (defaults はドメイン名の代わりに plist の絶対パスを受け取れる)。
@@ -1703,6 +1711,7 @@ cases=(
 	case_run_bytes_omitted_when_unreadable
 	case_run_kept_not_in_list
 	case_applescript_size_text
+	case_applescript_can_write_avif
 	case_applescript_load_settings
 	case_run_no_success_no_list
 	case_run_workdir_contract

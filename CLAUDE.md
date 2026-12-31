@@ -252,6 +252,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 
 - 設定を一度も触っていない状態（`defaults delete` 後）でドロップ → WebP / 品質 85 / ゴミ箱へ移動になること
 - `format` を `avif` にしてドロップ → `.avif` が生成されること
+- macOS 15 で `format` を `avif` にしてドロップ → 案内のアラートが出て、元ファイルが残ること
 - `originalAction` を `keep` にしてドロップ → 変換後も元ファイルが残ること
 - `trimPadding` を `on` にしてドロップ → 単色余白が切り落とされること。未設定なら切り落とされないこと
 - 不正な値（`format=bogus` / `quality=999` / `originalAction=nonsense` / `trimPadding=yes`）を書いてドロップ → 既定値で動くこと
@@ -274,7 +275,7 @@ defaults delete io.github.suemura.dropvert     # デフォルトに戻す
 ## 注意点
 
 - **macOS の `sips` は WebP を書き出せません**（読み込みのみ）。`sips --formats` で `org.webmproject.webp` に `Writable` が付いていないことが確認できます。書き出しは同梱の `cwebp` が担当します（起動できない環境では Homebrew のもの）。逆に JPEG / PNG と、macOS 26 以降の AVIF は `Writable` なので、`sips` だけで書き出せます（外部依存を増やさないため `avifenc` は使いません）
-- **macOS 15 の `sips` は AVIF を書き出せません**（読み込みのみ。CI の macOS 15.8 で、Apple シリコンと Intel の両方で実測）。`sips --formats` の `public.avif` に `Writable` が付かず、品質や大きさによらず `Error 13` になります。macOS 26 では書き出せます。この環境で AVIF を選ぶと全件が `FAIL` になり、元ファイルは残ります。テストは `tests/quad.sh` の `avif_out` で期待値を切り替えています
+- **macOS 15 の `sips` は AVIF を書き出せません**（読み込みのみ。CI の macOS 15.8 で、Apple シリコンと Intel の両方で実測）。`sips --formats` の `public.avif` に `Writable` が付かず、品質や大きさによらず `Error 13` になります。macOS 26 では書き出せます。この環境で AVIF を選ぶと、droplet は変換を始めずに案内を出します（`canWriteAvif`）。`convert.sh` を単体で呼ぶと `FAIL` になります。テストは `tests/quad.sh` の `avif_out` で期待値を切り替えています
 - **`sips` の AVIF 書き出しは `formatOptions 100` と `best` で失敗します**（`Error 13: an unknown error occurred`。99 までは成功する）。品質 100 と `lossless` は 99 に丸めています。`formatOptions lossless` は受け付けられますが、実測では 99 指定よりずっと小さいファイルになり可逆ではないため使っていません
 - **`sips -g` は読めないファイルにも終了コード 0 を返します**。寸法が `<nil>` になるだけなので、`convert.sh` は表示された値で出力が読めるかを判断しています。途中で切れた WebP は検出できますが、**JPEG / PNG / AVIF は先頭さえ読めれば正しい寸法が出ます**（半分に切れたファイルをデコードしても成功扱いになります）。入力の切れは `Trim --inspect` が調べます。出力のうちこの 3 形式は、エンコーダの終了コードと一時ファイル経由の `mv` が頼りなので、どちらも外さないでください
 - **`sips` の出力を予約済みの出力ファイルへ直接書かせないでください**。途中で失敗すると壊れた非 0 バイトのファイルが残り、呼び出し側が「変換成功」と誤認して元ファイルを削除します。一時ディレクトリへ書き、サイズを確認してから `mv` しています
