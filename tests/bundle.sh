@@ -243,7 +243,12 @@ printf '%s' 'R0lGODlhEAAQAIEAAMgeHgAAyAAAAAAAACH5BAEAAAEALAAAAAAQABAAQAg2AAMIHCg
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGM8ISf3n4ECwESJ5lEDRg0YNWAwGQAAbF4CI1E0XVMAAAAASUVORK5CYII=' |
 	base64 -D >"$alpha/opaque.png"
 echo bad >"$alpha/bad.png"
-for f in clear.png one.png palette.png key.png clear.gif; do
+for fmt in heic avif tiff; do
+	sips -s format "$fmt" -z 64 64 "$alpha/clear.png" --out "$alpha/from_$fmt.$fmt" >/dev/null 2>&1
+done
+cwebp -quiet -lossless "$alpha/clear.png" -o "$alpha/from_webp.webp"
+for f in clear.png one.png palette.png key.png clear.gif \
+	from_heic.heic from_avif.avif from_tiff.tiff from_webp.webp; do
 	check "TRANSPARENT" "$("$res/Trim" --transparent "$alpha/$f")" "透過のある $f"
 	check "KEEP:$alpha/${f%.*}.jpg" "$("$res/convert.sh" "$alpha/$f" 85 jpeg)" "$f を jpeg へ変換"
 	rm -f "$alpha/${f%.*}.jpg"
